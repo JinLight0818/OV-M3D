@@ -34,6 +34,12 @@ class DepthEstimator:
         if self.train_focal is not None:
             if not np.isfinite(self.train_focal) or self.train_focal <= 0 or self.reference_width <= 0:
                 raise ValueError("Фокусын урт ба жишиг дүрсний өргөн эерэг байна.")
+        try:
+            self.depth_scale = float(config.get("depth_scale", 1.0))
+        except (TypeError, ValueError):
+            raise ValueError("Гүний засах коэффициент тоо байна.") from None
+        if not np.isfinite(self.depth_scale) or self.depth_scale <= 0:
+            raise ValueError("Гүний засах коэффициент эерэг, төгсгөлөг байна.")
         self.runtime = None
         if config["backend"] == "pytorch":
             self.model = load_metric_model(config)
@@ -52,6 +58,12 @@ class DepthEstimator:
     @property
     def device(self):
         return self.runtime.device if self.runtime else "CPU"
+
+    def reset(self):
+        """Эх сурвалж солигдоход өмнөх гүнийг дахин ашиглахгүй."""
+        self.previous = None
+        self.last_frame_index = None
+        self.last_fx = None
 
     def estimate(self, frame, frame_index, fx):
         """Завсрын кадрт өмнөх гүнийг өгнө. Буцаасан массивыг өөрчлөхгүй хэрэглэнэ."""
@@ -82,6 +94,8 @@ class DepthEstimator:
         if self.train_focal is not None:
             # Камер ба жишиг фокусыг ижил өргөнтэй дүрсний пикселд шилжүүлнэ.
             depth *= fx * self.reference_width / (width * self.train_focal)
+        if self.depth_scale != 1.0:
+            depth *= self.depth_scale
         depth[~np.isfinite(depth) | (depth <= 0)] = np.nan
         self.previous = depth
         self.last_frame_index = frame_index

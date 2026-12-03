@@ -49,12 +49,9 @@ def depth_colors(depth, limit):
     return cv2.cvtColor(colored, cv2.COLOR_BGR2RGB)
 
 
-def render(frame, depth, k, objects, pairs, mode, fps, device, limit, threshold):
-    """Камерын координатын эхийг радарын ёроолд байрлуулж, гүнийг метрээр дүрсэлнэ."""
+def render_frame(frame, k, objects, pairs, threshold):
+    """Зөвхөн эх кадр дээр хүрээ, шошго ба хосын шугамыг зурна."""
     height, width = frame.shape[:2]
-    side = max(240, width // 2)
-    mid = height // 2
-    image = Image.new("RGB", (width + side, height), "#101b25")
     front = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
     draw = ImageDraw.Draw(front)
     centers = {}
@@ -70,7 +67,7 @@ def render(frame, depth, k, objects, pairs, mode, fps, device, limit, threshold)
         back = [(k.cx + (x - k.cx) * ratio, k.cy + (y - k.cy) * ratio)
                 for x, y in [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]]
         draw.polygon(back, outline="#63c7bc", width=1)
-        for near, far in zip([(x1,y1), (x2,y1), (x2,y2), (x1,y2)], back):
+        for near, far in zip([(x1, y1), (x2, y1), (x2, y2), (x1, y2)], back):
             draw.line([near, far], fill="#63c7bc")
         draw.rectangle(box, outline="#70ffe4", width=2)
         title = f"#{obj['track_id']} {obj['label']}  {obj['distance_m']:.2f} м"
@@ -83,16 +80,24 @@ def render(frame, depth, k, objects, pairs, mode, fps, device, limit, threshold)
         color = "#ff3d48" if close else "#ffd266"
         draw.line([a, b], fill=color, width=4 if close else 1)
         prefix = "ОЙР " if close else ""
-        annotations.append((((a[0]+b[0])/2, (a[1]+b[1])/2),
+        annotations.append((((a[0] + b[0]) / 2, (a[1] + b[1]) / 2),
                             [f"{prefix}{pair['distance_m']:.2f} м"], color))
     place_labels(draw, annotations, width, height)
-    image.paste(front, (0, 0))
+    return cv2.cvtColor(np.asarray(front), cv2.COLOR_RGB2BGR)
+
+
+def render_sidebar(depth, k, objects, mode, fps, device, limit):
+    """Гүний зураг, BEV ба гүйцэтгэлийн мэдээллийг хажуу хавтан болгон зурна."""
+    height, width = depth.shape[:2]
+    side = max(240, width // 2)
+    mid = height // 2
+    image = Image.new("RGB", (side, height), "#101b25")
     inset = Image.fromarray(depth_colors(depth, limit))
     inset.thumbnail((side, mid))
-    image.paste(inset, (width + (side - inset.width) // 2, (mid - inset.height) // 2))
+    image.paste(inset, ((side - inset.width) // 2, (mid - inset.height) // 2))
     draw = ImageDraw.Draw(image)
-    label(draw, (width + 8, 5), f"Гүн   0–{limit:g} м")
-    origin = (width + side // 2, height - 10)
+    label(draw, (8, 5), f"Гүн   0–{limit:g} м")
+    origin = (side // 2, height - 10)
     slopes = [-k.cx / k.fx, (width - k.cx) / k.fx]
     scale = min(max(1, height - mid - 63) / limit,
                 (side / 2 - 8) / (limit * max(map(abs, slopes))))
@@ -101,14 +106,20 @@ def render(frame, depth, k, objects, pairs, mode, fps, device, limit, threshold)
     for z in range(1, int(limit) + 1):
         y = origin[1] - z * scale
         draw.line([(origin[0] + slope * z * scale, y) for slope in slopes], fill="#3c5a65")
-        label(draw, (width + 5, y - 9), f"{z} м", size=11)
+        label(draw, (5, y - 9), f"{z} м", size=11)
     for obj in objects:
         x, _, z = obj["xyz_m"]
         px, py = origin[0] + x * scale, origin[1] - z * scale
-        if z <= limit and width <= px < width + side:
-            draw.ellipse((px-3, py-3, px+3, py+3), fill="#70ffe4")
-            label(draw, (px+4, py-12), str(obj["track_id"]), size=12)
+        if z <= limit and 0 <= px < side:
+            draw.ellipse((px - 3, py - 3, px + 3, py + 3), fill="#70ffe4")
+            label(draw, (px + 4, py - 12), str(obj["track_id"]), size=12)
     mode_name = "Камер + ToF" if mode == "fusion" else "Дан камер"
-    label(draw, (width + 8, mid + 3), f"{mode_name}   {device}")
-    label(draw, (width + 8, mid + 23), f"Дээрээс   {fps:.1f} кадр/с", size=13)
+    label(draw, (8, mid + 3), f"{mode_name}   {device}")
+    label(draw, (8, mid + 23), f"Дээрээс   {fps:.1f} кадр/с", size=13)
     return cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
+
+
+def render(frame, depth, k, objects, pairs, mode, fps, device, limit, threshold):
+    """Камерын координатын эхийг радарын ёроолд байрлуулж, гүнийг метрээр дүрсэлнэ."""
+    return np.hstack((render_frame(frame, k, objects, pairs, threshold),
+                      render_sidebar(depth, k, objects, mode, fps, device, limit)))

@@ -33,6 +33,78 @@ def test_depth_cache_focal_and_frame_size(monkeypatch):
     assert runtime.call_count == 3
 
 
+def test_depth_scale_and_reset(monkeypatch):
+    runtime = Mock(shape=(1, 3, 28, 42))
+    runtime.return_value = np.full((1, 28, 42), 3., dtype=np.float32)
+    monkeypatch.setattr(depth_estimator, "Runtime", lambda config: runtime)
+    model = depth_estimator.DepthEstimator({
+        "backend": "openvino", "input_height": 28, "input_width": 42,
+        "depth_scale": 2.0, "depth_every_n_frames": 2,
+    })
+    frame = np.zeros((30, 80, 3), np.uint8)
+    first = model.estimate(frame, 0, fx=60)
+    np.testing.assert_allclose(first, 6.0)
+    assert model.estimate(frame, 0, fx=60) is first
+    model.reset()
+    second = model.estimate(frame, 0, fx=60)
+    assert second is not first
+    np.testing.assert_allclose(second, 6.0)
+    assert runtime.call_count == 2
+    for scale in (0, -1, float("nan"), "x"):
+        with pytest.raises(ValueError):
+            depth_estimator.DepthEstimator({
+                "backend": "openvino", "input_height": 28, "input_width": 42,
+                "depth_scale": scale,
+            })
+
+
+def test_auto_device_reports_execution_device(monkeypatch, tmp_path):
+    image = np.ones((1, 3, 28, 42), np.float32)
+    compiled = Mock()
+    request = compiled.create_infer_request.return_value
+    request.get_output_tensor.return_value.data = image[:, 0]
+    compiled.input.return_value.shape = image.shape
+    compiled.get_property.return_value = ["GPU.0"]
+    attempted = []
+
+    def compile_model(model, device, options):
+        attempted.append(device)
+        return compiled
+
+    core = Mock(compile_model=compile_model)
+    monkeypatch.setitem(sys.modules, "openvino", SimpleNamespace(Core=lambda: core))
+    path = tmp_path / "depth.xml"
+    path.touch()
+    runtime = Runtime({"backend": "openvino", "device": "AUTO", "ir_path": path})
+    assert attempted == ["AUTO"]
+    assert runtime.device == "GPU.0"
+    np.testing.assert_array_equal(runtime(image), image[:, 0])
+
+
+def test_auto_compile_failure_falls_back_to_cpu(monkeypatch, tmp_path):
+    image = np.ones((1, 3, 28, 42), np.float32)
+    compiled = Mock()
+    request = compiled.create_infer_request.return_value
+    request.get_output_tensor.return_value.data = image[:, 0]
+    compiled.input.return_value.shape = image.shape
+    attempted = []
+
+    def compile_model(model, device, options):
+        attempted.append(device)
+        if device == "AUTO":
+            raise RuntimeError("AUTO боломжгүй.")
+        return compiled
+
+    core = Mock(compile_model=compile_model)
+    monkeypatch.setitem(sys.modules, "openvino", SimpleNamespace(Core=lambda: core))
+    path = tmp_path / "depth.xml"
+    path.touch()
+    runtime = Runtime({"backend": "openvino", "device": "AUTO", "ir_path": path})
+    assert attempted == ["AUTO", "CPU"]
+    assert runtime.device == "CPU"
+    np.testing.assert_array_equal(runtime(image), image[:, 0])
+
+
 @pytest.mark.parametrize("failure", ["compile", "infer"])
 def test_gpu_fallback(monkeypatch, tmp_path, failure):
     attempted = []
@@ -119,3 +191,31 @@ def test_detector_shape_empty_and_subset(detector_setup):
     runtime.shape = (1, 3, 128, 128)
     with pytest.raises(ValueError):
         detector.Detector(config)
+
+
+def test_detector_device_label(detector_setup):
+    config, _, _, _, _ = detector_setup
+    model = detector.Detector(config)
+    assert model.device_label == "CPU (OpenVINO)"
+    model.backend = "onnx"
+    assert model.device_label == "CPU (ONNX)"
+    model.backend = "pytorch"
+    assert model.device_label == "CPU (PyTorch)"
+
+
+def test_untracked_detect_and_reset(detector_setup):
+    config, runtime, tracker, _, _ = detector_setup
+    model = detector.Detector(config)
+    frame = np.zeros((32, 64, 3), np.uint8)
+    runtime.return_value = np.zeros((1, 6, 20), dtype=np.float32)
+    runtime.return_value[0, :, 5] = [32, 32, 16, 12, 0.95, 0.85]
+    tracks = model.detect(frame, track=False)
+    assert tracker.update.call_count == 0
+    assert len(tracks) == 1
+    assert tracks[0].track_id == 1
+    assert tracks[0].label == "cup"
+    assert tracks[0].box == (24, 10, 40, 22)
+    assert tracks[0].confidence == pytest.approx(0.95)
+    calls = tracker.reset.call_count
+    model.reset()
+    assert tracker.reset.call_count == calls + 1

@@ -9,6 +9,7 @@ import pytest
 
 from src.geometry.spatial_3d import (
     Intrinsics, Measurement, TrackSmoother, back_project, distance_3d, measure_object,
+    measure_points, sample_point_depth,
 )
 from src.sensor.esp32_tof import Packet, SerialReader, ToFFusion, parse_packet
 
@@ -36,6 +37,43 @@ def test_foreground_and_missing_depth():
     assert measure_object(depth, [-20, 5, -10, 10], CAMERA) is None
 
 
+def test_point_measurement():
+    depth = np.full((100, 100), 2.0, np.float32)
+    assert sample_point_depth(depth, 60, 38) == pytest.approx(2)
+    pair = measure_points(depth, (60, 38), (80, 58), CAMERA)
+    assert (pair.a.x, pair.a.y, pair.a.z) == pytest.approx((0.2, -0.2, 2))
+    assert (pair.b.x, pair.b.y, pair.b.z) == pytest.approx((0.6, 2 / 15, 2))
+    assert pair.a.distance_m == pytest.approx(math.sqrt(4.08))
+    assert pair.distance_m == pytest.approx(math.hypot(.4, 1 / 3))
+    assert (pair.delta_x_m, pair.delta_y_m, pair.delta_z_m) == pytest.approx((.4, 1 / 3, 0))
+
+
+def test_point_depth_rejects_invalid_patch():
+    depth = np.full((20, 20), 2.0, np.float32)
+    depth[9:12, 9:12] = np.nan
+    assert sample_point_depth(depth, 10, 10, radius=1) is None
+    assert measure_points(depth, (10, 10), (1, 1), CAMERA, radius=1) is None
+    depth[0, 0] = np.nan
+    assert sample_point_depth(depth, 0, 0, radius=0) is None
+    assert sample_point_depth(depth, 25, 25) is None
+    depth[5, 5] = 10
+    assert sample_point_depth(depth, 5, 5, radius=1) == pytest.approx(2)
+
+
+def test_point_measurement_validation():
+    depth = np.zeros((5, 5), np.float32)
+    for call in (
+        lambda: sample_point_depth(np.zeros((5, 5, 3)), 1, 1),
+        lambda: sample_point_depth(depth, 1, 1, radius=-1),
+        lambda: sample_point_depth(depth, 1, 1, percentile=101),
+        lambda: sample_point_depth(depth, 1, 1, min_valid=1.1),
+        lambda: measure_points(depth, (1, 2, 3), (1, 1), CAMERA),
+        lambda: measure_points(depth, (float("nan"), 1), (1, 1), CAMERA),
+    ):
+        with pytest.raises(ValueError):
+            call()
+
+
 @pytest.mark.parametrize("method", ["ema", "kalman"])
 def test_track_smoother_keeps_tracks_separate(method):
     smoother = TrackSmoother(method=method, alpha=0.25, process_noise=0.0, measurement_noise=0.1)
@@ -53,6 +91,8 @@ def test_track_smoother_keeps_tracks_separate(method):
     assert smoother.update(1, first) == first
     smoother.clear()
     assert smoother.update(2, first) == first
+    smoother.reset()
+    assert smoother.update(2, second) == second
 
 
 def test_single_zone_parallax_and_last_good_scale():

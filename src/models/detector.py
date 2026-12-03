@@ -59,6 +59,15 @@ class Detector:
         ))
         self.set_prompts(config["prompts"])
 
+    @property
+    def device_label(self):
+        """UI-д харуулах бодит гүйцэтгэгч; detector нь үргэлж CPU дээр ажиллана."""
+        if self.backend == "openvino":
+            return "CPU (OpenVINO)"
+        if self.backend == "onnx":
+            return "CPU (ONNX)"
+        return "CPU (PyTorch)"
+
     def set_prompts(self, words):
         from ultralytics import YOLOWorld
 
@@ -80,7 +89,12 @@ class Detector:
         self.prompts = names
         self.tracker.reset()
 
-    def detect(self, frame):
+    def reset(self):
+        """Эх сурвалж эсвэл кадрын байрлал солигдоход мөрдөлтийн түүхийг цэвэрлэнэ."""
+        self.tracker.reset()
+
+    def detect(self, frame, track=True):
+        """Илрүүлсэн хүрээг буцаана. Дан зурагт ``track=False`` ашиглана."""
         from ultralytics.engine.results import Boxes
 
         height, width = frame.shape[:2]
@@ -121,6 +135,12 @@ class Detector:
         boxes[:, [1, 3]] = np.clip((boxes[:, [1, 3]] - top) * height / rh, 0, height)
         det = np.column_stack((boxes, conf[selected], labels[selected])).astype(np.float32)
         det = det[(boxes[:, 2] > boxes[:, 0]) & (boxes[:, 3] > boxes[:, 1])]
+        if not track:
+            return [
+                Detection(index + 1, self.prompts[int(row[5])],
+                          tuple(map(float, row[:4])), float(row[4]))
+                for index, row in enumerate(det)
+            ]
         tracks = self.tracker.update(Boxes(det, (height, width)), frame)
         return [
             Detection(int(row[4]), self.prompts[int(row[6])], tuple(map(float, row[:4])), float(row[5]))

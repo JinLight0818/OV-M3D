@@ -31,6 +31,30 @@ class Measurement:
     height_cm: float
 
 
+@dataclass(frozen=True)
+class PointMeasurement:
+    """Гүний зураг дээрх нэг пикселийн 3D байрлал."""
+
+    u: float
+    v: float
+    x: float
+    y: float
+    z: float
+    distance_m: float
+
+
+@dataclass(frozen=True)
+class PointPair:
+    """Хэрэглэгчийн сонгосон A, B цэгийн 3D зай ба тэнхлэгийн зөрүү."""
+
+    a: PointMeasurement
+    b: PointMeasurement
+    distance_m: float
+    delta_x_m: float
+    delta_y_m: float
+    delta_z_m: float
+
+
 def back_project(u: float, v: float, z: float, k: Intrinsics) -> tuple[float, float, float]:
     """Камерын төвөөс баруун, доош, урагш чиглэсэн координатыг метрээр олно."""
     return (u - k.cx) * z / k.fx, (v - k.cy) * z / k.fy, z
@@ -63,6 +87,59 @@ def measure_object(depth: np.ndarray, box: Sequence[float], k: Intrinsics,
     z = float(np.percentile(samples, percentile))
     x, y, _ = back_project(u, v, z, k)
     return Measurement(x, y, z, hypot(x, y, z), 100 * du * z / k.fx, 100 * dv * z / k.fy)
+
+
+def _point(value, name):
+    try:
+        u, v = (float(item) for item in value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name} цэг (u, v) хос тоо байна.") from None
+    if not (isfinite(u) and isfinite(v)):
+        raise ValueError(f"{name} цэгийн координат төгсгөлөг байна.")
+    return u, v
+
+
+def sample_point_depth(depth: np.ndarray, u: float, v: float, radius: int = 3,
+                       percentile: float = 50, min_valid: float = 0.5) -> float | None:
+    """Нэг пикселийн орчмын хүчинтэй гүний медианыг метрээр буцаана."""
+    if depth.ndim != 2:
+        raise ValueError("Гүний зураг хоёр хэмжээст байна.")
+    if isinstance(radius, bool) or not isinstance(radius, (int, np.integer)) or radius < 0:
+        raise ValueError("Гүн түүврийн радиус сөрөг бус бүхэл тоо байна.")
+    if not 0 <= percentile <= 100:
+        raise ValueError("Гүний хувийн эрэмбэ 0-100 хооронд байна.")
+    if not 0 <= min_valid <= 1:
+        raise ValueError("Хүчинтэй пикселийн харьцаа 0-1 хооронд байна.")
+    u, v = _point((u, v), "Гүний")
+    height, width = depth.shape
+    x, y = int(round(u)), int(round(v))
+    if not (0 <= x < width and 0 <= y < height):
+        return None
+    x0, x1 = max(0, x - radius), min(width, x + radius + 1)
+    y0, y1 = max(0, y - radius), min(height, y + radius + 1)
+    patch = depth[y0:y1, x0:x1]
+    samples = patch[np.isfinite(patch) & (patch > 0)]
+    if not samples.size or samples.size < min_valid * patch.size:
+        return None
+    z = float(np.percentile(samples, percentile))
+    return z if isfinite(z) and z > 0 else None
+
+
+def measure_points(depth: np.ndarray, first, second, k: Intrinsics, radius: int = 3,
+                   percentile: float = 50, min_valid: float = 0.5) -> PointPair | None:
+    """A, B пикселийг гүнээр 3D цэг болгож, хоорондын зайг метрээр олно."""
+    u1, v1 = _point(first, "A")
+    u2, v2 = _point(second, "B")
+    z1 = sample_point_depth(depth, u1, v1, radius, percentile, min_valid)
+    z2 = sample_point_depth(depth, u2, v2, radius, percentile, min_valid)
+    if z1 is None or z2 is None:
+        return None
+    x1, y1, _ = back_project(u1, v1, z1, k)
+    x2, y2, _ = back_project(u2, v2, z2, k)
+    a = PointMeasurement(u1, v1, x1, y1, z1, hypot(x1, y1, z1))
+    b = PointMeasurement(u2, v2, x2, y2, z2, hypot(x2, y2, z2))
+    return PointPair(a, b, hypot(x2 - x1, y2 - y1, z2 - z1),
+                      x2 - x1, y2 - y1, z2 - z1)
 
 
 class TrackSmoother:
@@ -102,3 +179,7 @@ class TrackSmoother:
 
     def clear(self):
         self._states.clear()
+
+    def reset(self):
+        """Эх сурвалж солигдоход бүх мөрдөлтийн төлөвийг цэвэрлэнэ."""
+        self.clear()

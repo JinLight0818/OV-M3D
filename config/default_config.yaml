@@ -23,6 +23,8 @@ depth:
   input_height: 392
   input_width: 518
   depth_every_n_frames: 2
+  # Гүнийг нэмэлтээр засах коэффициент. Калибровк хийсэн бол 1.0.
+  depth_scale: 1.0
   # Ижил өргөнд дүйцүүлсэн жишиг фокусыг хэмжилтээр тогтоосны дараа оруулна.
   train_focal_px: null
   focal_reference_width: 640
