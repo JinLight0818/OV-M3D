@@ -1,0 +1,753 @@
+"""GUI-г блоклохгүй capture, detector, depth ба writer worker-ууд."""
+
+from collections import deque
+from dataclasses import dataclass
+import threading
+import time
+from typing import Callable
+
+import numpy as np
+from PySide6.QtCore import QThread, Signal
+
+from src.media.media_source import CameraIntrinsics, Frame, MediaSource
+from src.models.depth_estimator import DepthEstimator
+from src.models.detector import Detector
+
+
+class Generation:
+    """Нэг pipeline-ийн одоогийн үеийн дугаар; хуучин үр дүнг хаяхаар."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._value = 0
+
+    def next(self) -> int:
+        with self._lock:
+            self._value += 1
+            return self._value
+
+    def current(self) -> int:
+        with self._lock:
+            return self._value
+
+
+class Mailbox:
+    """Capacity-1 слот; discontinuity-г хуримтлуулж (sticky) хадгална."""
+
+    def __init__(self):
+        self._condition = threading.Condition()
+        self._item = None
+        self._pending_reset = False
+        self._closed = False
+        self.dropped = 0
+
+    @property
+    def condition(self):
+        return self._condition
+
+    def put(self, item, discontinuity: bool = False) -> bool:
+        with self._condition:
+            if self._closed:
+                return False
+            if self._item is not None:
+                self.dropped += 1
+            self._pending_reset = self._pending_reset or bool(discontinuity)
+            self._item = item
+            self._condition.notify_all()
+            return True
+
+    def get(self, timeout: float | None = None):
+        with self._condition:
+            if self._item is None and not self._closed:
+                self._condition.wait(timeout)
+            if self._item is None:
+                return None
+            item = self._item
+            self._item = None
+            reset = self._pending_reset
+            self._pending_reset = False
+            return item, reset
+
+    def wake(self):
+        with self._condition:
+            self._condition.notify_all()
+
+    def close(self):
+        with self._condition:
+            self._closed = True
+            self._item = None
+            self._pending_reset = False
+            self._condition.notify_all()
+
+    def __len__(self):
+        with self._condition:
+            return 0 if self._item is None else 1
+
+
+@dataclass(frozen=True)
+class FrameJob:
+    """Capture-аас detector/depth руу яг ижил кадр болж дамжина."""
+
+    frame: Frame
+    generation: int
+    intrinsics: CameraIntrinsics
+    track: bool = True
+    source_kind: str = "video"
+
+
+@dataclass(frozen=True)
+class DetectorResult:
+    job: FrameJob
+    detections: tuple
+    latency_ms: float
+    generation: int
+
+
+@dataclass(frozen=True)
+class DepthResult:
+    job: FrameJob
+    depth: np.ndarray
+    latency_ms: float
+    generation: int
+    device: str
+
+
+class _WorkerBase(QThread):
+    """Нийтлэг lifecycle: stop туг, Condition сэрээх, алдааны сигнал."""
+
+    worker_error = Signal(str)
+
+    def __init__(self, name: str):
+        super().__init__()
+        self.setObjectName(name)
+        self._stop_event = threading.Event()
+        self._stop_lock = threading.Lock()
+
+    def request_stop(self):
+        with self._stop_lock:
+            self._stop_event.set()
+        self.wake()
+
+    def stop(self, timeout_ms: int = 1000) -> bool:
+        self.request_stop()
+        if not self.isRunning():
+            return True
+        return self.wait(timeout_ms)
+
+    def _should_stop(self) -> bool:
+        return self._stop_event.is_set()
+
+    def wake(self):
+        """Condition дээр хүлээж байгаа worker-ийг сэрээнэ."""
+
+    def run(self):
+        try:
+            self._run()
+        except Exception as exc:
+            self.worker_error.emit(f"{type(exc).__name__}: {exc}")
+        finally:
+            try:
+                self._cleanup()
+            except Exception as exc:
+                self.worker_error.emit(f"Цэвэрлэх үед алдаа: {type(exc).__name__}: {exc}")
+
+    def _run(self):
+        raise NotImplementedError
+
+    def _cleanup(self):
+        pass
+
+
+class DetectorWorker(_WorkerBase):
+    """Detector-ийг зөвхөн өөрийн QThread дотор ачаалж, ажиллуулна."""
+
+    result_ready = Signal(object)
+    prompts_updated = Signal(object)
+    model_loaded = Signal(object)
+
+    def __init__(self, config: dict, generation: Generation | None = None,
+                 detector_factory: Callable[[dict], object] = Detector):
+        super().__init__("ov-m3d-detector")
+        self._config = dict(config)
+        self._generation = generation or Generation()
+        self._factory = detector_factory
+        self._detector = None
+        self._mailbox = Mailbox()
+        self._settings_lock = threading.Lock()
+        self._pending_prompts = None
+        self._pending_model = None
+        self._drop_lock = threading.Lock()
+        self.dropped = 0
+
+    @property
+    def generation(self) -> Generation:
+        return self._generation
+
+    @property
+    def detector(self):
+        return self._detector
+
+    def wake(self):
+        self._mailbox.wake()
+
+    def _drop(self):
+        with self._drop_lock:
+            self.dropped += 1
+
+    def submit(self, job: FrameJob) -> bool:
+        if job.generation != self._generation.current():
+            self._drop()
+            return False
+        return self._mailbox.put(job, job.frame.discontinuity)
+
+    def set_prompts(self, words) -> int:
+        """Prompt-ийг worker урсгалд солих хүсэлт; generation-ийг ахиулна."""
+        names = tuple(words)
+        generation = self._generation.next()
+        with self._settings_lock:
+            self._pending_prompts = names
+        self._mailbox.wake()
+        return generation
+
+    def set_model(self, config: dict) -> int:
+        """Detector загварыг worker дотор дахин ачаалах хүсэлт."""
+        generation = self._generation.next()
+        with self._settings_lock:
+            self._pending_model = dict(config)
+        self._mailbox.wake()
+        return generation
+
+    def _apply_settings(self):
+        while True:
+            with self._settings_lock:
+                model = self._pending_model
+                prompts = self._pending_prompts
+                self._pending_model = None
+                self._pending_prompts = None
+            if model is None and prompts is None:
+                return
+            if model is not None:
+                try:
+                    detector = self._factory(dict(model))
+                except Exception as exc:
+                    self.worker_error.emit(f"Detector загвар ачаалсангүй: {type(exc).__name__}: {exc}")
+                else:
+                    self._detector = detector
+                    self._config = dict(model)
+                    self.model_loaded.emit({
+                        "kind": "detector", "initial": False,
+                        "device": getattr(detector, "device_label", "CPU"),
+                    })
+            if prompts is not None and self._detector is not None:
+                try:
+                    self._detector.set_prompts(list(prompts))
+                except Exception as exc:
+                    self.worker_error.emit(f"Prompt солих үед алдаа: {type(exc).__name__}: {exc}")
+                else:
+                    self._config["prompts"] = list(prompts)
+                    self.prompts_updated.emit(tuple(prompts))
+            if self._should_stop():
+                return
+
+    def _load_initial(self) -> bool:
+        try:
+            self._detector = self._factory(dict(self._config))
+        except Exception as exc:
+            self.worker_error.emit(f"Detector загвар ачаалсангүй: {type(exc).__name__}: {exc}")
+            return False
+        self.model_loaded.emit({
+            "kind": "detector", "initial": True,
+            "device": getattr(self._detector, "device_label", "CPU"),
+        })
+        return True
+
+    def _run(self):
+        if not self._load_initial():
+            return
+        while not self._should_stop():
+            self._apply_settings()
+            if self._should_stop():
+                break
+            got = self._mailbox.get(timeout=0.05)
+            if got is None:
+                continue
+            job, reset = got
+            if job.generation != self._generation.current():
+                self._drop()
+                continue
+            if reset:
+                try:
+                    self._detector.reset()
+                except Exception as exc:
+                    self.worker_error.emit(f"Detector reset алдаа: {type(exc).__name__}: {exc}")
+            started = time.perf_counter()
+            try:
+                detections = self._detector.detect(job.frame.bgr, track=job.track)
+            except Exception as exc:
+                self.worker_error.emit(f"Detector infer алдаа: {type(exc).__name__}: {exc}")
+                continue
+            latency = (time.perf_counter() - started) * 1000
+            if job.generation != self._generation.current():
+                self._drop()
+                continue
+            self.result_ready.emit(DetectorResult(
+                job=job, detections=tuple(detections), latency_ms=latency,
+                generation=job.generation,
+            ))
+        self._mailbox.close()
+
+    def _cleanup(self):
+        self._mailbox.close()
+
+
+class DepthWorker(_WorkerBase):
+    """OpenVINO depth загварыг зөвхөн өөрийн QThread дотор ажиллуулна."""
+
+    result_ready = Signal(object)
+    model_loaded = Signal(object)
+
+    def __init__(self, config: dict, generation: Generation | None = None,
+                 depth_factory: Callable[[dict], object] = DepthEstimator):
+        super().__init__("ov-m3d-depth")
+        self._config = dict(config)
+        self._generation = generation or Generation()
+        self._factory = depth_factory
+        self._depth = None
+        self._mailbox = Mailbox()
+        self._settings_lock = threading.Lock()
+        self._pending_model = None
+        self._drop_lock = threading.Lock()
+        self.dropped = 0
+
+    @property
+    def generation(self) -> Generation:
+        return self._generation
+
+    @property
+    def depth(self):
+        return self._depth
+
+    def wake(self):
+        self._mailbox.wake()
+
+    def _drop(self):
+        with self._drop_lock:
+            self.dropped += 1
+
+    def submit(self, job: FrameJob) -> bool:
+        if job.generation != self._generation.current():
+            self._drop()
+            return False
+        return self._mailbox.put(job, job.frame.discontinuity)
+
+    def set_model(self, config: dict) -> int:
+        generation = self._generation.next()
+        with self._settings_lock:
+            self._pending_model = dict(config)
+        self._mailbox.wake()
+        return generation
+
+    def _apply_settings(self):
+        with self._settings_lock:
+            model = self._pending_model
+            self._pending_model = None
+        if model is None:
+            return
+        try:
+            depth = self._factory(dict(model))
+        except Exception as exc:
+            self.worker_error.emit(f"Depth загвар ачаалсангүй: {type(exc).__name__}: {exc}")
+            return
+        self._depth = depth
+        self._config = dict(model)
+        self.model_loaded.emit({
+            "kind": "depth", "initial": False,
+            "device": getattr(depth, "device", "CPU"),
+        })
+
+    def _load_initial(self) -> bool:
+        try:
+            self._depth = self._factory(dict(self._config))
+        except Exception as exc:
+            self.worker_error.emit(f"Depth загвар ачаалсангүй: {type(exc).__name__}: {exc}")
+            return False
+        self.model_loaded.emit({
+            "kind": "depth", "initial": True,
+            "device": getattr(self._depth, "device", "CPU"),
+        })
+        return True
+
+    def _run(self):
+        if not self._load_initial():
+            return
+        while not self._should_stop():
+            self._apply_settings()
+            if self._should_stop():
+                break
+            got = self._mailbox.get(timeout=0.05)
+            if got is None:
+                continue
+            job, reset = got
+            if job.generation != self._generation.current():
+                self._drop()
+                continue
+            if reset:
+                try:
+                    self._depth.reset()
+                except Exception as exc:
+                    self.worker_error.emit(f"Depth reset алдаа: {type(exc).__name__}: {exc}")
+            started = time.perf_counter()
+            try:
+                depth = self._depth.estimate(job.frame.bgr, job.frame.index,
+                                             job.intrinsics.fx)
+            except Exception as exc:
+                self.worker_error.emit(f"Depth infer алдаа: {type(exc).__name__}: {exc}")
+                continue
+            latency = (time.perf_counter() - started) * 1000
+            if job.generation != self._generation.current():
+                self._drop()
+                continue
+            self.result_ready.emit(DepthResult(
+                job=job, depth=depth, latency_ms=latency,
+                generation=job.generation,
+                device=getattr(self._depth, "device", "CPU"),
+            ))
+        self._mailbox.close()
+
+    def _cleanup(self):
+        self._mailbox.close()
+
+
+class CaptureWorker(_WorkerBase):
+    """MediaSource-ийг нэг удаа уншиж, detector/depth-д ижил FrameJob дамжуулна.
+
+    ``apply_undistort`` өгөгдсөн бол зөвхөн source-ийн ``_prepare`` дотор нэг
+    удаа remap хийгдэж, дараа нь ижил BGR кадр хоёр consumer руу явна.
+    """
+
+    frame_ready = Signal(object)
+    source_changed = Signal(object)
+    source_eof = Signal()
+
+    def __init__(self, source: MediaSource, generation: Generation | None = None,
+                 *, apply_undistort: bool | None = None,
+                 paused: bool = False):
+        super().__init__("ov-m3d-capture")
+        self._source = source
+        self._generation = generation or Generation()
+        self._apply_undistort = apply_undistort
+        self._paused = bool(paused)
+        self._control = threading.Condition()
+        self._commands = deque()
+        self._consumers = []
+        self._next_at = 0.0
+        self._image_emitted = False
+        self._eof = False
+        self.dropped_frames = 0
+
+    @property
+    def generation(self) -> Generation:
+        return self._generation
+
+    @property
+    def source(self) -> MediaSource:
+        with self._control:
+            return self._source
+
+    @property
+    def paused(self) -> bool:
+        with self._control:
+            return self._paused
+
+    def wake(self):
+        with self._control:
+            self._control.notify_all()
+
+    def add_consumer(self, callback: Callable[[FrameJob], None]):
+        with self._control:
+            self._consumers.append(callback)
+
+    def remove_consumer(self, callback: Callable[[FrameJob], None]):
+        with self._control:
+            try:
+                self._consumers.remove(callback)
+            except ValueError:
+                pass
+
+    def play(self):
+        with self._control:
+            self._paused = False
+            self._next_at = time.monotonic()
+            self._control.notify_all()
+
+    def pause(self):
+        with self._control:
+            self._paused = True
+            self._control.notify_all()
+
+    def toggle_pause(self):
+        with self._control:
+            self._paused = not self._paused
+            if not self._paused:
+                self._next_at = time.monotonic()
+            self._control.notify_all()
+
+    def request_seek(self, index: int) -> int:
+        generation = self._generation.next()
+        with self._control:
+            self._commands.append(("seek", int(index)))
+            self._control.notify_all()
+        return generation
+
+    def request_step(self, delta: int) -> int:
+        generation = self._generation.next()
+        with self._control:
+            self._commands.append(("step", int(delta)))
+            self._control.notify_all()
+        return generation
+
+    def request_source(self, source: MediaSource) -> int:
+        generation = self._generation.next()
+        with self._control:
+            self._commands.append(("source", source))
+            self._control.notify_all()
+        return generation
+
+    def set_undistort(self, enabled: bool) -> int:
+        generation = self._generation.next()
+        with self._control:
+            self._commands.append(("undistort", bool(enabled)))
+            self._control.notify_all()
+        return generation
+
+    def _wait_control(self, timeout: float | None):
+        with self._control:
+            if self._commands or self._should_stop():
+                return
+            self._control.wait(timeout)
+
+    def _open(self, source: MediaSource):
+        if self._apply_undistort is not None:
+            source.set_undistort(self._apply_undistort)
+        source.open()
+        with self._control:
+            self._source = source
+            self._image_emitted = False
+            self._eof = False
+            self._next_at = time.monotonic()
+
+    def _emit(self, frame: Frame, generation: int):
+        if frame is None or generation != self._generation.current():
+            self.dropped_frames += 1
+            return
+        intrinsics = self._source.intrinsics
+        if intrinsics is None:
+            self.worker_error.emit("Кадрын дотоод үзүүлэлт тооцогдоогүй байна.")
+            return
+        job = FrameJob(
+            frame=frame,
+            generation=generation,
+            intrinsics=intrinsics,
+            track=self._source.kind != "image",
+            source_kind=self._source.kind,
+        )
+        self.frame_ready.emit(job)
+        with self._control:
+            consumers = tuple(self._consumers)
+        for consumer in consumers:
+            try:
+                consumer(job)
+            except Exception as exc:
+                self.worker_error.emit(f"Consumer алдаа: {type(exc).__name__}: {exc}")
+
+    def _process_commands(self):
+        while True:
+            with self._control:
+                if not self._commands:
+                    return
+                kind, payload = self._commands.popleft()
+            try:
+                generation = self._generation.current()
+                if kind == "seek":
+                    frame = self._source.seek(payload)
+                    self._image_emitted = True
+                    self._eof = False
+                    self._next_at = time.monotonic()
+                    if frame is not None:
+                        self._emit(frame, generation)
+                elif kind == "step":
+                    frame = self._source.step(payload)
+                    self._image_emitted = True
+                    self._eof = False
+                    self._next_at = time.monotonic()
+                    if frame is not None:
+                        self._emit(frame, generation)
+                elif kind == "source":
+                    old = self._source
+                    self._open(payload)
+                    if payload is not old:
+                        old.release()
+                    self.source_changed.emit({
+                        "kind": payload.kind, "fps": payload.fps,
+                        "frame_count": payload.frame_count,
+                    })
+                elif kind == "undistort":
+                    self._apply_undistort = payload
+                    self._source.set_undistort(payload)
+                    if self._source.kind == "image":
+                        frame = self._source.seek(0)
+                        self._image_emitted = True
+                        if frame is not None:
+                            self._emit(frame, generation)
+            except Exception as exc:
+                self.worker_error.emit(f"Медиа командын алдаа: {type(exc).__name__}: {exc}")
+            if self._should_stop():
+                return
+
+    def _run(self):
+        try:
+            self._open(self._source)
+            self.source_changed.emit({
+                "kind": self._source.kind, "fps": self._source.fps,
+                "frame_count": self._source.frame_count,
+            })
+            while not self._should_stop():
+                self._process_commands()
+                if self._should_stop():
+                    break
+                source = self._source
+                if source.kind == "image":
+                    if not self._image_emitted:
+                        generation = self._generation.current()
+                        frame = source.read()
+                        self._image_emitted = frame is not None
+                        if frame is not None:
+                            self._emit(frame, generation)
+                    self._wait_control(None)
+                    continue
+                if self._paused:
+                    self._wait_control(None)
+                    continue
+                if source.kind == "video" and self._next_at:
+                    delay = self._next_at - time.monotonic()
+                    if delay > 0:
+                        self._wait_control(delay)
+                        continue
+                generation = self._generation.current()
+                frame = source.read()
+                if frame is None:
+                    self._eof = True
+                    self._paused = True
+                    self.source_eof.emit()
+                    continue
+                with self._control:
+                    paused = self._paused
+                if paused:
+                    self._next_at = time.monotonic()
+                    continue
+                if generation == self._generation.current():
+                    self._emit(frame, generation)
+                else:
+                    self.dropped_frames += 1
+                if source.kind == "video":
+                    period = 1.0 / (source.fps or 30.0)
+                    self._next_at = max(self._next_at + period, time.monotonic())
+        except Exception as exc:
+            self.worker_error.emit(f"Capture алдаа: {type(exc).__name__}: {exc}")
+        finally:
+            with self._control:
+                self._commands.clear()
+            try:
+                self._source.release()
+            except Exception as exc:
+                self.worker_error.emit(f"Эх сурвалж хаах үед алдаа: {type(exc).__name__}: {exc}")
+
+    def _cleanup(self):
+        self.wake()
+
+
+class WriterWorker(_WorkerBase):
+    """Bounded queue бүхий видео бичигч; удаан дискэн дээр GUI блоклохгүй."""
+
+    def __init__(self, writer, max_queue: int = 8):
+        super().__init__("ov-m3d-writer")
+        if max_queue < 1:
+            raise ValueError("Writer queue хэмжээ эерэг байна.")
+        self._writer = writer
+        self._max_queue = int(max_queue)
+        self._condition = threading.Condition()
+        self._queue = deque()
+        self.dropped = 0
+        self.written = 0
+
+    def wake(self):
+        with self._condition:
+            self._condition.notify_all()
+
+    def submit(self, frame) -> bool:
+        with self._condition:
+            if self._should_stop():
+                return False
+            if len(self._queue) >= self._max_queue:
+                self._queue.popleft()
+                self.dropped += 1
+            self._queue.append(frame)
+            self._condition.notify_all()
+            return True
+
+    def _write(self, frame):
+        write = getattr(self._writer, "write", None)
+        if write is None:
+            self._writer(frame)
+        else:
+            write(frame)
+
+    def _close_writer(self):
+        release = getattr(self._writer, "release", None)
+        if callable(release):
+            release()
+            return
+        close = getattr(self._writer, "close", None)
+        if callable(close):
+            close()
+
+    def _run(self):
+        try:
+            while True:
+                with self._condition:
+                    while not self._queue and not self._should_stop():
+                        self._condition.wait()
+                    if not self._queue and self._should_stop():
+                        break
+                    frame = self._queue.popleft()
+                self._write(frame)
+                self.written += 1
+        finally:
+            self._close_writer()
+
+
+class PipelineWorkers:
+    """Capture гаралтыг detector ба depth руу яг нэг FrameJob болгон холбоно."""
+
+    def __init__(self, source: MediaSource, detector_config: dict,
+                 depth_config: dict, generation: Generation | None = None,
+                 detector_factory=Detector, depth_factory=DepthEstimator):
+        self.generation = generation or Generation()
+        self.capture = CaptureWorker(source, self.generation)
+        self.detector = DetectorWorker(detector_config, self.generation,
+                                       detector_factory=detector_factory)
+        self.depth = DepthWorker(depth_config, self.generation,
+                                 depth_factory=depth_factory)
+        self.capture.add_consumer(self.detector.submit)
+        self.capture.add_consumer(self.depth.submit)
+
+    def start(self):
+        self.detector.start()
+        self.depth.start()
+        self.capture.start()
+
+    def stop(self, timeout_ms: int = 1000) -> bool:
+        ok = self.capture.stop(timeout_ms)
+        ok = self.detector.stop(timeout_ms) and ok
+        ok = self.depth.stop(timeout_ms) and ok
+        return ok
