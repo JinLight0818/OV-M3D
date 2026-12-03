@@ -3,7 +3,7 @@
 import numpy as np
 
 from src.geometry.spatial_3d import Intrinsics
-from src.viz.hud_and_bev import render, render_frame, render_sidebar
+from src.viz.hud_and_bev import render, render_bev, render_frame, render_sidebar
 
 
 def test_render_split_matches_composite():
@@ -30,3 +30,4 @@ def test_render_split_empty_objects():
     k = Intrinsics(80.0, 80.0, 80.0, 60.0)
     assert render_frame(frame, k, [], [], 0.3).shape == (120, 160, 3)
     assert render_sidebar(depth, k, [], "fusion", 0.0, "GPU", 4.0).shape == (120, 240, 3)
+    assert render_bev(k, [], "mono", 30.0, "CPU", 4.0, 160).shape == (200, 240, 3)

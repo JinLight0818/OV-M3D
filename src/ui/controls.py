@@ -1,0 +1,480 @@
+"""Баруун талын удирдлагын самбар: эх сурвалж, inference, калибровк, хэмжилт."""
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSlider,
+    QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+VISUAL_MODES = ("RGB + Overlay", "Depth Colormap", "Side-by-Side", "Alpha Blend")
+MEASUREMENT_MODES = ("Object", "Ruler", "Both")
+
+
+def _spin(minimum, maximum, value, step=0.1, decimals=2, suffix=""):
+    widget = QDoubleSpinBox()
+    widget.setRange(minimum, maximum)
+    widget.setDecimals(decimals)
+    widget.setSingleStep(step)
+    widget.setValue(value)
+    if suffix:
+        widget.setSuffix(suffix)
+    return widget
+
+
+class ControlsPanel(QWidget):
+    open_image_requested = Signal()
+    open_video_requested = Signal()
+    open_camera_requested = Signal()
+    undistort_toggled = Signal(bool)
+    play_pause_requested = Signal()
+    step_back_requested = Signal()
+    step_forward_requested = Signal()
+    seek_requested = Signal(int)
+    prompts_applied = Signal(object)
+    confidence_changed = Signal(float)
+    detector_model_applied = Signal(str)
+    depth_device_changed = Signal(str)
+    depth_model_applied = Signal(str)
+    depth_scale_changed = Signal(float)
+    depth_range_changed = Signal(float, float)
+    intrinsics_applied = Signal(float, float, float, float)
+    intrinsics_auto_requested = Signal()
+    intrinsics_lock_changed = Signal(bool)
+    visual_mode_changed = Signal(str)
+    bev_toggled = Signal(bool)
+    alpha_changed = Signal(int)
+    measurement_mode_changed = Signal(str)
+    ruler_undo_requested = Signal()
+    ruler_clear_requested = Signal()
+    object_selected = Signal(int)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._selected_track_id = None
+        self._intrinsics_width = 0
+        self._intrinsics_height = 0
+        self._source_kind = "image"
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(8)
+        layout.addWidget(self._source_group())
+        layout.addWidget(self._playback_group())
+        layout.addWidget(self._detection_group())
+        layout.addWidget(self._depth_group())
+        layout.addWidget(self._intrinsics_group())
+        layout.addWidget(self._visual_group())
+        layout.addWidget(self._measurement_group())
+        layout.addWidget(self._performance_group())
+        layout.addStretch(1)
+
+    # ---- groups ---------------------------------------------------------
+    def _source_group(self):
+        group = QGroupBox("Эх сурвалж")
+        layout = QVBoxLayout(group)
+        row = QHBoxLayout()
+        self.open_image_button = QPushButton("Зураг")
+        self.open_video_button = QPushButton("Видео")
+        self.open_camera_button = QPushButton("Камер")
+        row.addWidget(self.open_image_button)
+        row.addWidget(self.open_video_button)
+        row.addWidget(self.open_camera_button)
+        layout.addLayout(row)
+        self.open_image_button.clicked.connect(self.open_image_requested.emit)
+        self.open_video_button.clicked.connect(self.open_video_requested.emit)
+        self.open_camera_button.clicked.connect(self.open_camera_requested.emit)
+
+        form = QFormLayout()
+        self.camera_index_spin = QSpinBox()
+        self.camera_index_spin.setRange(0, 9)
+        self.camera_width_spin = QSpinBox()
+        self.camera_width_spin.setRange(0, 7680)
+        self.camera_width_spin.setSpecialValueText("native")
+        self.camera_width_spin.setValue(0)
+        self.camera_height_spin = QSpinBox()
+        self.camera_height_spin.setRange(0, 4320)
+        self.camera_height_spin.setSpecialValueText("native")
+        self.camera_height_spin.setValue(0)
+        form.addRow("Камерын дугаар", self.camera_index_spin)
+        res = QHBoxLayout()
+        res.addWidget(self.camera_width_spin)
+        res.addWidget(QLabel("×"))
+        res.addWidget(self.camera_height_spin)
+        form.addRow("Нягтрал", res)
+        self.undistort_checkbox = QCheckBox("Undistort")
+        self.undistort_checkbox.toggled.connect(self.undistort_toggled.emit)
+        form.addRow(self.undistort_checkbox)
+        layout.addLayout(form)
+        self.source_label = QLabel("Эх сурвалж нээгдээгүй")
+        self.source_label.setWordWrap(True)
+        layout.addWidget(self.source_label)
+        return group
+
+    def _playback_group(self):
+        group = QGroupBox("Тоглуулалт")
+        layout = QVBoxLayout(group)
+        row = QHBoxLayout()
+        self.step_back_button = QPushButton("‹")
+        self.play_button = QPushButton("Тоглуулах")
+        self.step_forward_button = QPushButton("›")
+        row.addWidget(self.step_back_button)
+        row.addWidget(self.play_button)
+        row.addWidget(self.step_forward_button)
+        layout.addLayout(row)
+        self.timeline = QSlider(Qt.Horizontal)
+        self.timeline.setRange(0, 0)
+        layout.addWidget(self.timeline)
+        self.time_label = QLabel("0 / 0")
+        layout.addWidget(self.time_label)
+        self.play_button.clicked.connect(self.play_pause_requested.emit)
+        self.step_back_button.clicked.connect(self.step_back_requested.emit)
+        self.step_forward_button.clicked.connect(self.step_forward_requested.emit)
+        self.timeline.sliderReleased.connect(
+            lambda: self.seek_requested.emit(self.timeline.value()))
+        return group
+
+    def _detection_group(self):
+        group = QGroupBox("Илрүүлэлт")
+        form = QFormLayout(group)
+        self.prompts_edit = QLineEdit("cup, phone, laptop")
+        form.addRow("Prompt", self.prompts_edit)
+        self.prompt_apply_button = QPushButton("Prompt хэрэглэх")
+        form.addRow("", self.prompt_apply_button)
+        self.confidence_spin = _spin(0.01, 1.0, 0.1, 0.01)
+        form.addRow("Confidence", self.confidence_spin)
+        path_row = QHBoxLayout()
+        self.detector_path_edit = QLineEdit()
+        self.detector_path_edit.setPlaceholderText("models/detector.xml")
+        self.detector_browse_button = QPushButton("…")
+        path_row.addWidget(self.detector_path_edit)
+        path_row.addWidget(self.detector_browse_button)
+        form.addRow("Detector model", path_row)
+        self.detector_apply_button = QPushButton("Загвар солих")
+        form.addRow("", self.detector_apply_button)
+        self.prompt_apply_button.clicked.connect(self._emit_prompts)
+        self.confidence_spin.valueChanged.connect(self.confidence_changed.emit)
+        self.detector_browse_button.clicked.connect(self._browse_detector)
+        self.detector_apply_button.clicked.connect(
+            lambda: self.detector_model_applied.emit(self.detector_path_edit.text().strip()))
+        return group
+
+    def _depth_group(self):
+        group = QGroupBox("Гүн")
+        form = QFormLayout(group)
+        self.depth_device_combo = QComboBox()
+        self.depth_device_combo.addItems(("AUTO", "CPU", "GPU"))
+        form.addRow("Төхөөрөмж", self.depth_device_combo)
+        path_row = QHBoxLayout()
+        self.depth_path_edit = QLineEdit()
+        self.depth_path_edit.setPlaceholderText("models/depth.xml")
+        self.depth_browse_button = QPushButton("…")
+        path_row.addWidget(self.depth_path_edit)
+        path_row.addWidget(self.depth_browse_button)
+        form.addRow("Depth model", path_row)
+        self.depth_apply_button = QPushButton("Загвар солих")
+        form.addRow("", self.depth_apply_button)
+        self.depth_scale_spin = _spin(0.1, 10.0, 1.0, 0.05)
+        form.addRow("Depth scale", self.depth_scale_spin)
+        self.depth_min_spin = _spin(0.05, 20.0, 0.3, 0.1, suffix=" м")
+        self.depth_max_spin = _spin(0.1, 20.0, 4.0, 0.1, suffix=" м")
+        range_row = QHBoxLayout()
+        range_row.addWidget(self.depth_min_spin)
+        range_row.addWidget(QLabel("–"))
+        range_row.addWidget(self.depth_max_spin)
+        form.addRow("Colormap", range_row)
+        self.depth_device_combo.currentTextChanged.connect(self.depth_device_changed.emit)
+        self.depth_browse_button.clicked.connect(self._browse_depth)
+        self.depth_apply_button.clicked.connect(
+            lambda: self.depth_model_applied.emit(self.depth_path_edit.text().strip()))
+        self.depth_scale_spin.valueChanged.connect(self.depth_scale_changed.emit)
+        self.depth_min_spin.valueChanged.connect(self._emit_depth_range)
+        self.depth_max_spin.valueChanged.connect(self._emit_depth_range)
+        return group
+
+    def _intrinsics_group(self):
+        group = QGroupBox("Камерын дотоод үзүүлэлт")
+        form = QFormLayout(group)
+        self.fx_spin = _spin(0.1, 100000.0, 600.0, 1.0)
+        self.fy_spin = _spin(0.1, 100000.0, 600.0, 1.0)
+        self.cx_spin = _spin(-100000.0, 100000.0, 320.0, 1.0)
+        self.cy_spin = _spin(-100000.0, 100000.0, 240.0, 1.0)
+        form.addRow("fx", self.fx_spin)
+        form.addRow("fy", self.fy_spin)
+        form.addRow("cx", self.cx_spin)
+        form.addRow("cy", self.cy_spin)
+        self.intrinsics_size_label = QLabel("—")
+        form.addRow("Хэмжээ", self.intrinsics_size_label)
+        row = QHBoxLayout()
+        self.intrinsics_apply_button = QPushButton("Хэрэглэх")
+        self.intrinsics_auto_button = QPushButton("Auto")
+        row.addWidget(self.intrinsics_apply_button)
+        row.addWidget(self.intrinsics_auto_button)
+        form.addRow(row)
+        self.intrinsics_lock_checkbox = QCheckBox("Гараар түгжих")
+        form.addRow(self.intrinsics_lock_checkbox)
+        self.intrinsics_apply_button.clicked.connect(
+            lambda: self.intrinsics_applied.emit(
+                self.fx_spin.value(), self.fy_spin.value(),
+                self.cx_spin.value(), self.cy_spin.value()))
+        self.intrinsics_auto_button.clicked.connect(self.intrinsics_auto_requested.emit)
+        self.intrinsics_lock_checkbox.toggled.connect(self.intrinsics_lock_changed.emit)
+        return group
+
+    def _visual_group(self):
+        group = QGroupBox("Дүрслэл")
+        form = QFormLayout(group)
+        self.visual_mode_combo = QComboBox()
+        self.visual_mode_combo.addItems(VISUAL_MODES)
+        form.addRow("Горим", self.visual_mode_combo)
+        self.bev_checkbox = QCheckBox("Show BEV")
+        form.addRow(self.bev_checkbox)
+        self.alpha_slider = QSlider(Qt.Horizontal)
+        self.alpha_slider.setRange(0, 100)
+        self.alpha_slider.setValue(45)
+        self.alpha_label = QLabel("45%")
+        alpha_row = QHBoxLayout()
+        alpha_row.addWidget(self.alpha_slider)
+        alpha_row.addWidget(self.alpha_label)
+        form.addRow("Alpha blend", alpha_row)
+        self.visual_mode_combo.currentTextChanged.connect(self.visual_mode_changed.emit)
+        self.bev_checkbox.toggled.connect(self.bev_toggled.emit)
+        self.alpha_slider.valueChanged.connect(self._alpha_changed)
+        return group
+
+    def _measurement_group(self):
+        group = QGroupBox("Хэмжилт")
+        layout = QVBoxLayout(group)
+        self.measurement_mode_combo = QComboBox()
+        self.measurement_mode_combo.addItems(MEASUREMENT_MODES)
+        layout.addWidget(self.measurement_mode_combo)
+        row = QHBoxLayout()
+        self.ruler_undo_button = QPushButton("Undo")
+        self.ruler_clear_button = QPushButton("Clear")
+        row.addWidget(self.ruler_undo_button)
+        row.addWidget(self.ruler_clear_button)
+        layout.addLayout(row)
+        self.objects_table = QTableWidget(0, 5)
+        self.objects_table.setHorizontalHeaderLabels(
+            ("#", "Объект", "Зай (м)", "Өргөн", "Өндөр"))
+        self.objects_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.objects_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.objects_table.setMaximumHeight(150)
+        self.objects_table.cellClicked.connect(self._object_cell_clicked)
+        layout.addWidget(self.objects_table)
+        self.measurement_mode_combo.currentTextChanged.connect(
+            self.measurement_mode_changed.emit)
+        self.ruler_undo_button.clicked.connect(self.ruler_undo_requested.emit)
+        self.ruler_clear_button.clicked.connect(self.ruler_clear_requested.emit)
+        return group
+
+    def _performance_group(self):
+        group = QGroupBox("Гүйцэтгэл")
+        layout = QVBoxLayout(group)
+        self.device_label = QLabel("—")
+        self.metric_label = QLabel("—")
+        self.status_label = QLabel("Бэлэн")
+        for label in (self.device_label, self.metric_label, self.status_label):
+            label.setWordWrap(True)
+            layout.addWidget(label)
+        return group
+
+    # ---- helpers --------------------------------------------------------
+    def _emit_prompts(self):
+        words = tuple(part.strip() for part in self.prompts_edit.text().split(",")
+                      if part.strip())
+        if words:
+            self.prompts_applied.emit(words)
+
+    def _browse_detector(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Detector model", "", "OpenVINO (*.xml)")
+        if path:
+            self.detector_path_edit.setText(path)
+
+    def _browse_depth(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Depth model", "", "OpenVINO (*.xml)")
+        if path:
+            self.depth_path_edit.setText(path)
+
+    def _emit_depth_range(self):
+        low, high = self.depth_min_spin.value(), self.depth_max_spin.value()
+        if low < high:
+            self.depth_range_changed.emit(low, high)
+
+    def _alpha_changed(self, value):
+        self.alpha_label.setText(f"{value}%")
+        self.alpha_changed.emit(value)
+
+    def _object_cell_clicked(self, row, _column):
+        item = self.objects_table.item(row, 0)
+        if item is not None:
+            self.object_selected.emit(int(item.data(Qt.UserRole)))
+
+    # ---- updates --------------------------------------------------------
+    def set_source(self, kind, fps=None, frame_count=None):
+        self._source_kind = kind
+        self.undistort_checkbox.setEnabled(True)
+        self.play_button.setEnabled(kind != "image")
+        self.step_back_button.setEnabled(kind == "video")
+        self.step_forward_button.setEnabled(kind == "video")
+        self.timeline.setEnabled(kind == "video")
+        if kind == "image":
+            self.source_label.setText("Зураг · 1 кадр")
+            self.timeline.setRange(0, 0)
+            self.time_label.setText("1 / 1")
+        elif kind == "camera":
+            self.source_label.setText("USB камер · амьд")
+            self.timeline.setRange(0, 0)
+            self.time_label.setText("LIVE")
+        else:
+            count = int(frame_count) if frame_count else 0
+            self.timeline.setRange(0, max(0, count - 1))
+            self.source_label.setText(
+                f"Видео · {count or '?'} кадр · {fps:.1f} fps" if fps else "Видео")
+            self.time_label.setText(f"0 / {count or '?'}")
+
+    def set_playback(self, paused, index=0):
+        self.play_button.setText("Тоглуулах" if paused else "Түр зогсоох")
+        if self.timeline.isEnabled():
+            self.timeline.blockSignals(True)
+            self.timeline.setValue(int(index))
+            self.timeline.blockSignals(False)
+            self.time_label.setText(f"{int(index)} / {self.timeline.maximum() + 1}")
+
+    def set_frame(self, index):
+        if self.timeline.isEnabled():
+            self.timeline.blockSignals(True)
+            self.timeline.setValue(int(index))
+            self.timeline.blockSignals(False)
+            self.time_label.setText(f"{int(index)} / {self.timeline.maximum() + 1}")
+
+    def set_prompts(self, words):
+        self.prompts_edit.setText(", ".join(words))
+
+    def set_confidence(self, value):
+        self.confidence_spin.blockSignals(True)
+        self.confidence_spin.setValue(float(value))
+        self.confidence_spin.blockSignals(False)
+
+    def set_detector_path(self, path):
+        self.detector_path_edit.setText(str(path))
+
+    def set_depth_device(self, device):
+        self.depth_device_combo.blockSignals(True)
+        self.depth_device_combo.setCurrentText(device)
+        self.depth_device_combo.blockSignals(False)
+
+    def set_depth_path(self, path):
+        self.depth_path_edit.setText(str(path))
+
+    def set_depth_scale(self, value):
+        self.depth_scale_spin.blockSignals(True)
+        self.depth_scale_spin.setValue(float(value))
+        self.depth_scale_spin.blockSignals(False)
+
+    def set_depth_range(self, low, high):
+        for widget, value in ((self.depth_min_spin, low), (self.depth_max_spin, high)):
+            widget.blockSignals(True)
+            widget.setValue(float(value))
+            widget.blockSignals(False)
+
+    def set_intrinsics(self, intrinsics):
+        self._intrinsics_width = int(intrinsics.width)
+        self._intrinsics_height = int(intrinsics.height)
+        for widget, value in ((self.fx_spin, intrinsics.fx), (self.fy_spin, intrinsics.fy),
+                              (self.cx_spin, intrinsics.cx), (self.cy_spin, intrinsics.cy)):
+            widget.blockSignals(True)
+            widget.setValue(float(value))
+            widget.blockSignals(False)
+        self.intrinsics_size_label.setText(f"{intrinsics.width} × {intrinsics.height}")
+
+    def set_intrinsics_lock(self, locked):
+        self.intrinsics_lock_checkbox.blockSignals(True)
+        self.intrinsics_lock_checkbox.setChecked(bool(locked))
+        self.intrinsics_lock_checkbox.blockSignals(False)
+
+    def set_visual_mode(self, mode):
+        self.visual_mode_combo.blockSignals(True)
+        self.visual_mode_combo.setCurrentText(mode)
+        self.visual_mode_combo.blockSignals(False)
+
+    def set_measurement_mode(self, mode):
+        self.measurement_mode_combo.blockSignals(True)
+        self.measurement_mode_combo.setCurrentText(mode)
+        self.measurement_mode_combo.blockSignals(False)
+
+    def set_alpha(self, alpha):
+        self.alpha_slider.blockSignals(True)
+        self.alpha_slider.setValue(int(alpha))
+        self.alpha_slider.blockSignals(False)
+        self.alpha_label.setText(f"{int(alpha)}%")
+
+    def set_bev(self, enabled):
+        self.bev_checkbox.blockSignals(True)
+        self.bev_checkbox.setChecked(bool(enabled))
+        self.bev_checkbox.blockSignals(False)
+
+    def set_undistort(self, enabled):
+        self.undistort_checkbox.blockSignals(True)
+        self.undistort_checkbox.setChecked(bool(enabled))
+        self.undistort_checkbox.blockSignals(False)
+
+    def set_objects(self, objects):
+        selected = self._selected_track_id
+        self.objects_table.blockSignals(True)
+        self.objects_table.setRowCount(0)
+        for obj in objects:
+            row = self.objects_table.rowCount()
+            self.objects_table.insertRow(row)
+            values = (obj["track_id"], obj["label"], f"{obj['distance_m']:.2f}",
+                      f"{obj['width_cm']:.1f}", f"{obj['height_cm']:.1f}")
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(str(value))
+                if column == 0:
+                    item.setData(Qt.UserRole, int(obj["track_id"]))
+                self.objects_table.setItem(row, column, item)
+        self.objects_table.blockSignals(False)
+        if selected is not None:
+            self.select_object(selected)
+        else:
+            self.objects_table.clearSelection()
+
+    def select_object(self, track_id):
+        self._selected_track_id = int(track_id) if track_id is not None else None
+        self.objects_table.blockSignals(True)
+        found = False
+        for row in range(self.objects_table.rowCount()):
+            item = self.objects_table.item(row, 0)
+            if item is not None and int(item.data(Qt.UserRole)) == self._selected_track_id:
+                self.objects_table.selectRow(row)
+                found = True
+                break
+        if not found:
+            self.objects_table.clearSelection()
+            self._selected_track_id = None
+        self.objects_table.blockSignals(False)
+
+    def set_performance(self, detector_ms, depth_ms, fps, device, frame_index,
+                        depth_index, dropped=0):
+        self.device_label.setText(f"Depth: {device}")
+        age = "—" if depth_index is None else max(0, int(frame_index) - int(depth_index))
+        self.metric_label.setText(
+            f"Detector {detector_ms:.1f} ms · Depth {depth_ms:.1f} ms · "
+            f"{fps:.1f} fps · frame {frame_index} · depth +{age} · drop {dropped}")
+
+    def set_status(self, text):
+        self.status_label.setText(str(text))
+

@@ -119,6 +119,35 @@ def render_sidebar(depth, k, objects, mode, fps, device, limit):
     return cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
 
 
+def render_bev(k, objects, mode, fps, device, limit, image_width, size=(240, 200)):
+    """Тасархай жижиг BEV overlay; үндсэн ViewTransform-ийг хөндөхгүй."""
+    width, height = size
+    image = Image.new("RGB", (width, height), "#101b25")
+    draw = ImageDraw.Draw(image)
+    origin = (width // 2, height - 8)
+    slopes = [-k.cx / k.fx, (image_width - k.cx) / k.fx]
+    scale = min(max(1, height - 34) / limit,
+                (width / 2 - 8) / (limit * max(map(abs, slopes))))
+    far = [(origin[0] + slope * limit * scale, origin[1] - limit * scale)
+           for slope in slopes]
+    draw.polygon([origin, *far], fill="#173740", outline="#487c82")
+    for z in range(1, int(limit) + 1):
+        y = origin[1] - z * scale
+        draw.line([(origin[0] + slope * z * scale, y) for slope in slopes],
+                  fill="#3c5a65")
+        label(draw, (3, y - 8), f"{z} м", size=9)
+    for obj in objects:
+        x, _, z = obj["xyz_m"]
+        px, py = origin[0] + x * scale, origin[1] - z * scale
+        if z <= limit and 0 <= px < width:
+            draw.ellipse((px - 2, py - 2, px + 2, py + 2), fill="#70ffe4")
+            label(draw, (px + 3, py - 9), str(obj["track_id"]), size=9)
+    mode_name = "ToF" if mode == "fusion" else "Mono"
+    label(draw, (3, 2), f"{mode_name}  {fps:.0f} fps", size=9)
+    label(draw, (3, 12), str(device)[:18], size=9)
+    return cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
+
+
 def render(frame, depth, k, objects, pairs, mode, fps, device, limit, threshold):
     """Камерын координатын эхийг радарын ёроолд байрлуулж, гүнийг метрээр дүрсэлнэ."""
     return np.hstack((render_frame(frame, k, objects, pairs, threshold),

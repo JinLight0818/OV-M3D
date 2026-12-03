@@ -1,12 +1,16 @@
 """QThread worker-ийн mailbox, generation, reset, prompt/model, lifecycle тестүүд."""
 
+import os
 import queue
 import threading
 import time
 from types import SimpleNamespace
 
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
 import numpy as np
-from PySide6.QtCore import QCoreApplication, Qt
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
 import pytest
 
 from src.media.media_source import CameraIntrinsics, Frame
@@ -24,9 +28,9 @@ from src.ui.worker import (
 
 @pytest.fixture(scope="session", autouse=True)
 def qt_app():
-    app = QCoreApplication.instance()
+    app = QApplication.instance()
     if app is None:
-        app = QCoreApplication([])
+        app = QApplication([])
     yield app
 
 
