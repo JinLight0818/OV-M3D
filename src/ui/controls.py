@@ -62,6 +62,12 @@ class ControlsPanel(QWidget):
     ruler_undo_requested = Signal()
     ruler_clear_requested = Signal()
     object_selected = Signal(int)
+    snapshot_requested = Signal()
+    export_csv_requested = Signal()
+    export_json_requested = Signal()
+    record_toggle_requested = Signal()
+    choose_output_dir_requested = Signal()
+    open_output_dir_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -79,6 +85,7 @@ class ControlsPanel(QWidget):
         layout.addWidget(self._intrinsics_group())
         layout.addWidget(self._visual_group())
         layout.addWidget(self._measurement_group())
+        layout.addWidget(self._export_group())
         layout.addWidget(self._performance_group())
         layout.addStretch(1)
 
@@ -281,6 +288,36 @@ class ControlsPanel(QWidget):
         self.ruler_clear_button.clicked.connect(self.ruler_clear_requested.emit)
         return group
 
+    def _export_group(self):
+        group = QGroupBox("Экспорт")
+        layout = QVBoxLayout(group)
+        row = QHBoxLayout()
+        self.snapshot_button = QPushButton("Snapshot")
+        self.csv_button = QPushButton("CSV")
+        self.json_button = QPushButton("JSON")
+        row.addWidget(self.snapshot_button)
+        row.addWidget(self.csv_button)
+        row.addWidget(self.json_button)
+        layout.addLayout(row)
+        self.record_button = QPushButton("Record эхлүүлэх")
+        layout.addWidget(self.record_button)
+        self.output_dir_label = QLabel("—")
+        self.output_dir_label.setWordWrap(True)
+        layout.addWidget(self.output_dir_label)
+        path_row = QHBoxLayout()
+        self.choose_output_button = QPushButton("Хавтас сонгох")
+        self.open_output_button = QPushButton("Нээх")
+        path_row.addWidget(self.choose_output_button)
+        path_row.addWidget(self.open_output_button)
+        layout.addLayout(path_row)
+        self.snapshot_button.clicked.connect(self.snapshot_requested.emit)
+        self.csv_button.clicked.connect(self.export_csv_requested.emit)
+        self.json_button.clicked.connect(self.export_json_requested.emit)
+        self.record_button.clicked.connect(self.record_toggle_requested.emit)
+        self.choose_output_button.clicked.connect(self.choose_output_dir_requested.emit)
+        self.open_output_button.clicked.connect(self.open_output_dir_requested.emit)
+        return group
+
     def _performance_group(self):
         group = QGroupBox("Гүйцэтгэл")
         layout = QVBoxLayout(group)
@@ -474,6 +511,14 @@ class ControlsPanel(QWidget):
         self.metric_label.setText(
             f"Detector {detector_ms:.1f} ms · Depth {depth_ms:.1f} ms · "
             f"{fps:.1f} fps · frame {frame_index} · depth +{age} · drop {dropped}")
+
+    def set_output_dir(self, path):
+        self.output_dir_label.setText(str(path))
+
+    def set_recording(self, active, path=None):
+        self.record_button.setText("Record зогсоох" if active else "Record эхлүүлэх")
+        if path:
+            self.set_status(f"Бичлэг: {path}")
 
     def set_status(self, text):
         self.status_label.setText(str(text))

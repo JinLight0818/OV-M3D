@@ -27,9 +27,12 @@ def save_snapshot(directory, screen, record):
     directory.mkdir(parents=True, exist_ok=True)
     base = directory / (datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid4().hex[:12])
     png, pending, output = (base.with_suffix(ext) for ext in (".png", ".tmp", ".json"))
+    record = dict(record)
+    record.setdefault("schema_version", 1)
+    record.setdefault("ruler_measurements", [])
     try:
         if not cv2.imwrite(str(png), screen):
-            raise OSError("Агшны зураг хадгалагдсангүй.")
+            raise OSError("Агшны зураг хадлагдсангүй.")
         pending.write_text(json.dumps(record, ensure_ascii=False, indent=2, allow_nan=False),
                            encoding="utf-8")
         pending.replace(output)

@@ -1,12 +1,14 @@
 """OV-M3D-ийн PySide6 desktop цонх."""
 
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 import sys
 import time
 
 import numpy as np
-from PySide6.QtGui import QAction
+from PySide6.QtCore import QStandardPaths, QUrl
+from PySide6.QtGui import QAction, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -20,6 +22,14 @@ import yaml
 
 from src.app import measure
 from src.geometry.spatial_3d import Intrinsics as GeometryIntrinsics, TrackSmoother
+from src.media.exporter import (
+    VideoExportError,
+    VideoRecorder,
+    build_snapshot_record,
+    save_csv,
+    save_json,
+    save_snapshot,
+)
 from src.media.media_source import (
     CameraIntrinsics,
     CameraSource,
@@ -33,6 +43,7 @@ from src.ui.worker import (
     CaptureWorker,
     DepthWorker,
     DetectorWorker,
+    ExportWorker,
     FrameJob,
     Generation,
 )
@@ -98,6 +109,13 @@ class MainWindow(QMainWindow):
         self._depth_ms = 0.0
         self._depth_device = str(self.depth_config.get("device", "CPU")).upper()
         self._closed = False
+        app_data = QStandardPaths.writableLocation(QStandardPaths.AppDataLocation)
+        self.output_dir = Path(app_data or (Path.home() / ".local" / "share" / "ov-m3d"))
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        self.source_ref = ""
+        self._source_fps = None
+        self.recorder = None
+        self._exports = []
 
         self._build_ui()
         self._connect_workers()
@@ -173,6 +191,12 @@ class MainWindow(QMainWindow):
         c.ruler_undo_requested.connect(self.viewport.undo_ruler)
         c.ruler_clear_requested.connect(self.viewport.clear_ruler)
         c.object_selected.connect(self._on_object_selected)
+        c.snapshot_requested.connect(self._export_snapshot)
+        c.export_csv_requested.connect(self._export_csv)
+        c.export_json_requested.connect(self._export_json)
+        c.record_toggle_requested.connect(self._toggle_recording)
+        c.choose_output_dir_requested.connect(self._choose_output_dir)
+        c.open_output_dir_requested.connect(self._open_output_dir)
         self.viewport.object_selected.connect(self._on_object_selected)
         self.viewport.status_message.connect(self._on_status)
 
@@ -192,6 +216,7 @@ class MainWindow(QMainWindow):
         c.set_bev(False)
         c.set_undistort(False)
         c.set_intrinsics_lock(False)
+        c.set_output_dir(self.output_dir)
         self.viewport.set_alpha(45)
         self.viewport.set_depth_range(0.3, self.bev_range)
         self.viewport.set_show_bev(False)
@@ -236,10 +261,14 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"OV-M3D — Camera {index}")
 
     def _open_source(self, source, kind):
+        self._stop_recording()
         if self.capture is not None:
             self.capture.stop()
             self.capture.deleteLater()
             self.capture = None
+        self.source_ref = (f"camera:{source.index}" if kind == "camera"
+                           else str(getattr(source, "path", "")))
+        self._source_fps = None
         self.generation.next()
         self.undistort_enabled = kind == "camera"
         self.controls.set_undistort(self.undistort_enabled)
@@ -311,6 +340,7 @@ class MainWindow(QMainWindow):
         )
         self._refresh_measurements()
         self._update_scene()
+        self._record_canvas()
 
     def _on_depth(self, result):
         if result.generation != self.generation.current():
@@ -349,6 +379,7 @@ class MainWindow(QMainWindow):
         fps = info.get("fps")
         count = info.get("frame_count")
         self.source_kind = kind
+        self._source_fps = float(fps) if fps else None
         self.controls.set_source(kind, fps=fps, frame_count=count)
         self.controls.set_undistort(self.undistort_enabled)
         self.controls.set_status(f"Эх сурвалж: {kind}")
@@ -550,6 +581,126 @@ class MainWindow(QMainWindow):
         self.viewport.set_selected_object(self.selected_track_id)
         self.controls.select_object(self.selected_track_id)
 
+    # ---- export ---------------------------------------------------------
+    def _snapshot_record(self):
+        if self.current_frame is not None:
+            height, width = self.current_frame.shape[:2]
+        elif self.intrinsics is not None:
+            width, height = self.intrinsics.width, self.intrinsics.height
+        else:
+            width, height = 0, 0
+        prompts = tuple(self.detector_config.get("prompts", ()))
+        return build_snapshot_record(
+            source=self.source_ref, mode="mono",
+            frame_index=self.current_frame_index,
+            objects=self.objects, pairs=self.pairs,
+            ruler_measurements=self.viewport.ruler_measurements,
+            intrinsics=self.intrinsics, image_size=(width, height),
+            prompts=prompts, depth_device=self._depth_device,
+            detector_device=getattr(getattr(self.detector, "detector", None),
+                                    "device_label", "CPU"),
+            depth_frame_index=self.depth_frame_index,
+            calibrated=bool(self.intrinsics.calibrated) if self.intrinsics else False,
+            depth_every_n_frames=int(self.depth_config.get("depth_every_n_frames", 2)),
+            scale=1.0, shift_m=0.0,
+        )
+
+    def _export_stem(self, prefix):
+        return f"{prefix}-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+
+    def _start_export(self, worker, label):
+        self._exports.append(worker)
+        worker.completed.connect(
+            lambda result, w=worker, name=label: self._export_done(w, name, result))
+        worker.worker_error.connect(self._on_worker_error)
+        worker.finished.connect(lambda w=worker: self._export_finished(w))
+        worker.start()
+        self.controls.set_status(f"{label} хадгалж байна…")
+
+    def _export_done(self, worker, label, result):
+        if isinstance(result, (tuple, list)):
+            text = ", ".join(str(value) for value in result)
+        else:
+            text = str(result)
+        self.controls.set_status(f"{label}: {text}")
+
+    def _export_finished(self, worker):
+        if worker in self._exports:
+            self._exports.remove(worker)
+
+    def _export_snapshot(self):
+        canvas = self.viewport.canvas
+        if canvas is None:
+            self.controls.set_status("Snapshot хийх кадр байхгүй.")
+            return
+        worker = ExportWorker(save_snapshot, self.output_dir, canvas.copy(),
+                              self._snapshot_record())
+        self._start_export(worker, "Snapshot")
+
+    def _export_csv(self):
+        path = self.output_dir / (self._export_stem("ov-m3d-measurements") + ".csv")
+        worker = ExportWorker(save_csv, path, self._snapshot_record())
+        self._start_export(worker, "CSV")
+
+    def _export_json(self):
+        path = self.output_dir / (self._export_stem("ov-m3d-measurements") + ".json")
+        worker = ExportWorker(save_json, path, self._snapshot_record())
+        self._start_export(worker, "JSON")
+
+    def _choose_output_dir(self):
+        path = QFileDialog.getExistingDirectory(self, "Гаралтын хавтас",
+                                                str(self.output_dir))
+        if path:
+            self.output_dir = Path(path)
+            self.output_dir.mkdir(parents=True, exist_ok=True)
+            self.controls.set_output_dir(self.output_dir)
+            self.controls.set_status(f"Гаралтын хавтас: {self.output_dir}")
+
+    def _open_output_dir(self):
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.output_dir)))
+
+    def _toggle_recording(self):
+        if self.recorder is not None:
+            self._stop_recording()
+            return
+        canvas = self.viewport.canvas
+        if canvas is None:
+            self.controls.set_status("Record хийх кадр байхгүй.")
+            return
+        height, width = canvas.shape[:2]
+        fps = self.fps or self._source_fps or 30.0
+        path = self.output_dir / (self._export_stem("ov-m3d-video") + ".mp4")
+        try:
+            recorder = VideoRecorder(path, width, height, fps)
+        except (OSError, VideoExportError) as exc:
+            self.controls.set_status(f"Record эхлүүлсэнгүй: {exc}")
+            return
+        recorder.start()
+        recorder.submit(canvas)
+        self.recorder = recorder
+        self.controls.set_recording(True, path)
+        self.controls.set_status(f"Record: {path}")
+
+    def _stop_recording(self):
+        if self.recorder is None:
+            return
+        recorder = self.recorder
+        ok = recorder.stop()
+        if ok:
+            self.recorder = None
+            self.controls.set_recording(False)
+            self.controls.set_status(
+                f"Record хадгалагдлаа: {recorder.path} · {recorder.written} кадр · "
+                f"drop {recorder.dropped}")
+        else:
+            self.controls.set_recording(True)
+            self.controls.set_status(f"Record зогсоох хугацаа хэтэрлээ: {recorder.path}")
+
+    def _record_canvas(self):
+        if self.recorder is None or self.viewport.canvas is None:
+            return
+        self.recorder.submit(self.viewport.canvas)
+
     # ---- transport ------------------------------------------------------
     def _on_play_pause(self):
         if self.capture is None:
@@ -598,6 +749,10 @@ class MainWindow(QMainWindow):
         if self._closed:
             return
         self._closed = True
+        self._stop_recording()
+        for worker in list(self._exports):
+            worker.stop()
+        self._exports.clear()
         if self.capture is not None:
             self.capture.stop()
         self.detector.stop()

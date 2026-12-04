@@ -152,6 +152,23 @@ def test_main_window_smoke(tmp_path, app):
         assert wait_until(app, lambda: stub_detector.prompts == ("cup", "phone"))
         assert wait_until(app, lambda: len(stub_detector.calls) > before_calls)
         assert window.generation.current() > 0
+
+        # Background snapshot/CSV export; no GUI-thread file write.
+        window.output_dir = tmp_path
+        window.controls.set_output_dir(tmp_path)
+        window.controls.snapshot_button.click()
+        assert wait_until(app, lambda: any(tmp_path.glob("*.png")))
+        assert wait_until(app, lambda: any(tmp_path.glob("*.json")))
+        window.controls.csv_button.click()
+        assert wait_until(app, lambda: any(tmp_path.glob("*.csv")))
+        assert any(path.read_bytes().startswith(b"\xef\xbb\xbf")
+                   for path in tmp_path.glob("*.csv"))
+
+        # Record the current processed canvas through WriterWorker.
+        window.controls.record_button.click()
+        QTest.qWait(30)
+        window.controls.record_button.click()
+        assert wait_until(app, lambda: any(tmp_path.glob("*.mp4")))
     finally:
         window.shutdown()
         window.close()

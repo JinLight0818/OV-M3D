@@ -726,6 +726,21 @@ class WriterWorker(_WorkerBase):
             self._close_writer()
 
 
+class ExportWorker(_WorkerBase):
+    """Нэг экспортын ажлыг GUI-ээс тусдаа QThread дээр гүйцэтгэнэ."""
+
+    completed = Signal(object)
+
+    def __init__(self, task, *args, **kwargs):
+        super().__init__("ov-m3d-export")
+        self._task = task
+        self._args = args
+        self._kwargs = kwargs
+
+    def _run(self):
+        self.completed.emit(self._task(*self._args, **self._kwargs))
+
+
 class PipelineWorkers:
     """Capture гаралтыг detector ба depth руу яг нэг FrameJob болгон холбоно."""
 
