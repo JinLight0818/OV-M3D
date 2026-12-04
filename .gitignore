@@ -21,3 +21,7 @@ results/*
 *.egg-info/
 .ultralytics/
 .pio/
+assets/samples/*
+!assets/samples/.gitkeep
+!assets/docs/
+!assets/docs/**

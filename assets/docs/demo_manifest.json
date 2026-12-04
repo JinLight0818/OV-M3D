@@ -1,0 +1,43 @@
+{
+  "generated": "2026-12-04T02:35:36.458114+00:00",
+  "mode": "mock",
+  "manifest": "assets/samples_manifest.json",
+  "outputs": [
+    {
+      "file": "indoor_laptop_cup.png",
+      "sample_id": "indoor_laptop_cup",
+      "license": "CC BY 2.0",
+      "author": "Shixart1985"
+    },
+    {
+      "file": "indoor_cup_desk.png",
+      "sample_id": "indoor_cup_desk",
+      "license": "CC BY 2.0",
+      "author": "Shixart1985"
+    },
+    {
+      "file": "outdoor_hk_street.png",
+      "sample_id": "outdoor_hk_street",
+      "license": "CC0",
+      "author": "DskoShieng KuaomeN"
+    },
+    {
+      "file": "outdoor_capetown_street.png",
+      "sample_id": "outdoor_capetown_street",
+      "license": "CC BY-SA 4.0",
+      "author": "Dietmar Rabich"
+    },
+    {
+      "file": "video_fair_walk.png",
+      "sample_id": "video_fair_walk",
+      "license": "CC BY 2.0",
+      "author": "Natalie Maynor"
+    },
+    {
+      "file": "ov-m3d-demo.gif",
+      "sample_id": "mock-sequence",
+      "license": "synthetic",
+      "author": "OV-M3D"
+    }
+  ]
+}

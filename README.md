@@ -79,6 +79,55 @@ sudo apt install openscad
 openscad -o /tmp/sensor_mount.stl hardware/sensor_mount.scad
 ```
 
+## Sample медиа ба demo
+
+`assets/samples_manifest.json` нь Wikimedia Commons-оос лицензтэй (CC0 / CC BY /
+CC BY-SA) бодит шууд холбоос, зохиогч, лиценз, хэмжээ, MIME болон attribution
+мэдээллийг хадгална. Татсан медиа нь `assets/samples/` дотор Git-д орохгүй.
+
+```bash
+# Сүлжээний холбоос, MIME, magic byte, license мета өгөгдлийг шалгах
+python scripts/fetch_samples.py --validate-only
+
+# Категориор татах
+python scripts/fetch_samples.py --category indoor_objects
+python scripts/fetch_samples.py --category video_walkthrough
+
+# Загваргүй CI/demo (synthetic) ба бодит загвартай demo
+python scripts/generate_demo_media.py --mock
+python scripts/generate_demo_media.py
+```
+
+`--mock` нь `models/` шаардахгүй бөгөөд `assets/docs/*.png`, 5 MB-аас бага
+`ov-m3d-demo.gif`, `assets/docs/demo_manifest.json` болон доорх attribution
+хүснэгтийг автоматаар шинэчилнэ. Бодит горимд эхлээд:
+
+```bash
+python -m src.models.export_openvino
+```
+
+`scripts/fetch_samples.py` нь Wikimedia-д зориулсан тодорхой
+`User-Agent` илгээж, JPEG/PNG/WebP/MP4/WebM-EBML magic byte-аар HTML алдааны
+хуудсыг татгалзана. HTTP 206 `Range` дэмжигдвэл тасалдсан таталтыг
+`.part` файлаас үргэлжлүүлнэ.
+
+![OV-M3D demo](assets/docs/ov-m3d-demo.gif)
+
+*`--mock` горимд загваргүй үүсгэсэн demo; бодит sample дээр `python scripts/generate_demo_media.py` ажиллуулна.*
+
+<!-- BEGIN_SAMPLE_ATTRIBUTION -->
+| ID | Төрөл | Лиценз | Зохиогч | Эх сурвалж |
+|---|---|---|---|---|
+| `indoor_laptop_cup` | image | CC BY 2.0 | Shixart1985 | [эх сурвалж](https://commons.wikimedia.org/wiki/File:Woman_enjoying_coffee_while_working_on_laptop_in_cozy_indoor_space_during_daytime.jpg) |
+| `indoor_cup_desk` | image | CC BY 2.0 | Shixart1985 | [эх сурвалж](https://commons.wikimedia.org/wiki/File:Coffee_cup_next_to_laptop_on_wooden_table_in_cozy_indoor_workspace_during_daytime.jpg) |
+| `outdoor_hk_street` | image | CC0 | DskoShieng KuaomeN | [эх сурвалж](https://commons.wikimedia.org/wiki/File:HK_SYP_Sai_Ying_Pun_Water_Street_n_Queen%27s_Road_West_buildings_July_2025_N13P_03.jpg) |
+| `outdoor_capetown_street` | image | CC BY-SA 4.0 | Dietmar Rabich | [эх сурвалж](https://commons.wikimedia.org/wiki/File:Cape_Town_%28ZA%29,_Wale_Street_--_2024_--_3536.jpg) |
+| `video_fair_walk` | video | CC BY 2.0 | Natalie Maynor | [эх сурвалж](https://commons.wikimedia.org/wiki/File:Neshoba_County_Fair_%28short_video%29.webm) |
+| `benchmark_nyu_depth_v2` | external_dataset | Dataset-specific research terms | NYU Depth V2 | [эх сурвалж](https://cs.nyu.edu/~silberman/datasets/nyu_depth_v2.html) |
+| `benchmark_tum_rgbd` | external_dataset | Dataset-specific research terms | TUM RGB-D | [эх сурвалж](https://vision.in.tum.de/data/datasets/rgbd-dataset) |
+| `benchmark_kitti` | external_dataset | Dataset-specific research terms | KITTI | [эх сурвалж](https://www.cvlibs.net/datasets/kitti/) |
+<!-- END_SAMPLE_ATTRIBUTION -->
+
 ## Өгөгдөл ба баталгаажуулалт
 
 ```bash
