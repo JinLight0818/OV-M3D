@@ -29,7 +29,7 @@ python -m pytest -q
 bash scripts/setup_ubuntu.sh
 source .venv/bin/activate
 python -m src.models.export_openvino
-bash scripts/run_demo.sh --source 0
+python -m src.ui.main_window
 ```
 
 `pip install -e ".[desktop,dev]"` нь PySide6-Essentials, тестийн pytest-ийг нэмнэ.
@@ -43,6 +43,24 @@ YOLO-World-v2-S (текстээр нэрлэсэн биет илрүүлэгч)-
 дүрслэл)-ийн `.xml` бүтэц ба `.bin` жин гарна.
 [Илрүүлэгчийн заавар](https://docs.ultralytics.com/models/yolo-world/) ·
 [Метрийн гүний жин](https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf)
+
+### IP camera / HTTP MJPEG / RTSP
+
+Desktop програм дээр `Stream URL` талбарт утасны камерын урсгалыг оруулна:
+
+```text
+http://192.168.1.20:8080/video
+rtsp://192.168.1.30:554/live
+```
+
+`Connect Stream` дарсны дараа OpenCV FFMPEG backend, 5 секундын open/read
+timeout-оор холбогдоно. Stream дээр вебкамын калибровк хэрэглэхгүй:
+`apply_undistort=False`, `apply_calibration=False`, эхний кадрын хэмжээнээс
+60° FOV-оор `fx, fy, cx, cy` автоматаар тооцогдоно. Амжилттай URL нь
+`QSettings`-д хадгалагдаж, дараагийн удаа талбарт бэлэн харагдана.
+
+Linux дээр PySide6-тай нэг процесст Qt plugin мөргөлдөхөөс сэргийлж
+`opencv-python`-ийн оронд `opencv-python-headless` ашигладаг.
 
 ### Desktop self-test ба packaging
 
@@ -71,7 +89,7 @@ sudo usermod -aG render,video,dialout "$USER"
 clinfo -l
 ```
 
-Бичлэг ашиглах бол `bash scripts/run_demo.sh --source data/video.mp4` гэж ажиллуулна. Өмнөх бичлэгт одоо залгаатай мэдрэгчийн шинэ заалтыг холихоос сэргийлж дан камераар боловсруулна.
+Бичлэг ашиглах бол desktop програмаас **Видео** товчоор нээнэ. Өмнөх бичлэгт одоо залгаатай мэдрэгчийн шинэ заалтыг холихоос сэргийлж дан камераар боловсруулна.
 
 ## Дэлгэц ба удирдлага
 

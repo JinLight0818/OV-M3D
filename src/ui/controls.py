@@ -40,6 +40,7 @@ class ControlsPanel(QWidget):
     open_image_requested = Signal()
     open_video_requested = Signal()
     open_camera_requested = Signal()
+    connect_stream_requested = Signal()
     undistort_toggled = Signal(bool)
     play_pause_requested = Signal()
     step_back_requested = Signal()
@@ -122,6 +123,12 @@ class ControlsPanel(QWidget):
         res.addWidget(QLabel("×"))
         res.addWidget(self.camera_height_spin)
         form.addRow("Нягтрал", res)
+        self.stream_url_edit = QLineEdit()
+        self.stream_url_edit.setPlaceholderText("http://192.168.1.x:8080/video эсвэл rtsp://…")
+        form.addRow("Stream URL", self.stream_url_edit)
+        self.connect_stream_button = QPushButton("Connect Stream")
+        form.addRow("", self.connect_stream_button)
+        self.connect_stream_button.clicked.connect(self.connect_stream_requested.emit)
         self.undistort_checkbox = QCheckBox("Undistort")
         self.undistort_checkbox.toggled.connect(self.undistort_toggled.emit)
         form.addRow(self.undistort_checkbox)
@@ -361,7 +368,7 @@ class ControlsPanel(QWidget):
             self.object_selected.emit(int(item.data(Qt.UserRole)))
 
     # ---- updates --------------------------------------------------------
-    def set_source(self, kind, fps=None, frame_count=None):
+    def set_source(self, kind, fps=None, frame_count=None, stream=False):
         self._source_kind = kind
         self.undistort_checkbox.setEnabled(True)
         self.play_button.setEnabled(kind != "image")
@@ -373,7 +380,8 @@ class ControlsPanel(QWidget):
             self.timeline.setRange(0, 0)
             self.time_label.setText("1 / 1")
         elif kind == "camera":
-            self.source_label.setText("USB камер · амьд")
+            self.source_label.setText("IP camera stream · амьд" if stream
+                                      else "USB камер · амьд")
             self.timeline.setRange(0, 0)
             self.time_label.setText("LIVE")
         else:
@@ -400,6 +408,12 @@ class ControlsPanel(QWidget):
 
     def set_prompts(self, words):
         self.prompts_edit.setText(", ".join(words))
+
+    def stream_url(self):
+        return self.stream_url_edit.text().strip()
+
+    def set_stream_url(self, url):
+        self.stream_url_edit.setText(str(url or ""))
 
     def set_confidence(self, value):
         self.confidence_spin.blockSignals(True)

@@ -17,6 +17,7 @@ from src.media.media_source import (
     IntrinsicsError,
     MediaError,
     VideoSource,
+    open_media_source,
     read_image,
     resolve_intrinsics,
 )
@@ -227,6 +228,82 @@ def test_camera_contract_without_hardware():
         CameraSource(-1)
     with pytest.raises(ValueError):
         CameraSource(0, width=0)
+
+
+class FakeStreamCapture:
+    def __init__(self, opened=True, read_ok=True):
+        self.opened = opened
+        self.read_ok = read_ok
+        self.sets = []
+        self.backend = None
+        self.url = None
+        self.released = False
+
+    def set(self, prop, value):
+        self.sets.append((prop, value))
+
+    def isOpened(self):
+        return self.opened
+
+    def open(self, url, backend):
+        self.url, self.backend = url, backend
+        return self.opened
+
+    def get(self, prop):
+        return 30.0 if prop == cv2.CAP_PROP_FPS else 0.0
+
+    def read(self):
+        return self.read_ok, np.full((48, 64, 3), 80, np.uint8)
+
+    def release(self):
+        self.released = True
+
+
+def test_stream_url_uses_ffmpeg_timeout_and_fallback_intrinsics(monkeypatch):
+    fake = FakeStreamCapture()
+    monkeypatch.setattr(media_source.cv2, "VideoCapture", lambda *args, **kwargs: fake)
+    source = CameraSource("http://192.168.1.20:8080/video")
+    assert source.is_stream is True
+    assert source.apply_undistort is False
+    assert source.apply_calibration is False
+    source.open()
+    assert fake.backend == media_source.cv2.CAP_FFMPEG
+    if hasattr(media_source.cv2, "CAP_PROP_OPEN_TIMEOUT_MSEC"):
+        assert (media_source.cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 5000) in fake.sets
+    frame = source.read()
+    assert frame is not None
+    assert source.intrinsics.origin == "fallback"
+    assert source.intrinsics.width == 64 and source.intrinsics.height == 48
+    assert source.intrinsics.cx == pytest.approx(32)
+    assert source.intrinsics.cy == pytest.approx(24)
+    assert source.intrinsics.fx == pytest.approx(source.intrinsics.fy)
+    source.release()
+    assert fake.released is True
+
+
+def test_stream_open_and_read_failures_are_media_errors(monkeypatch):
+    failed = FakeStreamCapture(opened=False)
+    monkeypatch.setattr(media_source.cv2, "VideoCapture", lambda *args, **kwargs: failed)
+    with pytest.raises(MediaError):
+        CameraSource("rtsp://192.168.1.30/live").open()
+
+    broken = FakeStreamCapture(read_ok=False)
+    monkeypatch.setattr(media_source.cv2, "VideoCapture", lambda *args, **kwargs: broken)
+    source = CameraSource("rtsp://192.168.1.30/live")
+    source.open()
+    with pytest.raises(MediaError):
+        source.read()
+
+
+def test_invalid_stream_url_and_open_media_source(monkeypatch):
+    with pytest.raises(MediaError):
+        CameraSource("ftp://example.test/video")
+    assert isinstance(open_media_source(2), CameraSource)
+    fake = FakeStreamCapture()
+    monkeypatch.setattr(media_source.cv2, "VideoCapture", lambda *args, **kwargs: fake)
+    source = open_media_source("https://example.test/live.mjpg")
+    assert isinstance(source, CameraSource)
+    assert source.is_stream is True
 
 
 def test_media_source_is_decoupled_from_models_and_geometry():

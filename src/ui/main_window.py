@@ -9,7 +9,7 @@ import sys
 import time
 
 import numpy as np
-from PySide6.QtCore import QStandardPaths, QUrl
+from PySide6.QtCore import QSettings, QStandardPaths, QUrl
 from PySide6.QtGui import QAction, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
@@ -36,6 +36,7 @@ from src.media.media_source import (
     CameraIntrinsics,
     CameraSource,
     ImageSource,
+    MediaError,
     VideoSource,
     resolve_intrinsics,
 )
@@ -68,7 +69,7 @@ class MainWindow(QMainWindow):
     def __init__(self, config: dict | None = None, calibration: dict | None = None, *,
                  detector_worker=None, depth_worker=None,
                  generation: Generation | None = None,
-                 capture_factory=CaptureWorker):
+                 capture_factory=CaptureWorker, settings=None):
         super().__init__()
         if config is None:
             config = yaml.safe_load(DEFAULT_CONFIG.read_text(encoding="utf-8"))
@@ -101,6 +102,9 @@ class MainWindow(QMainWindow):
                                                           self.generation)
         self.depth = depth_worker or DepthWorker(self.depth_config, self.generation)
         self.capture_factory = capture_factory
+        self.settings = settings or QSettings("OV-M3D", "OV-M3D")
+        self.is_stream = False
+        self._stream_pending_url = None
         self.capture = None
         self.smoother = TrackSmoother(**self.smoothing_config)
         self.last_job = None
@@ -185,6 +189,7 @@ class MainWindow(QMainWindow):
         c.open_image_requested.connect(self._choose_image)
         c.open_video_requested.connect(self._choose_video)
         c.open_camera_requested.connect(self._open_camera_from_controls)
+        c.connect_stream_requested.connect(self._on_stream_connect)
         c.undistort_toggled.connect(self._on_undistort)
         c.play_pause_requested.connect(self._on_play_pause)
         c.step_back_requested.connect(lambda: self._on_step(-1))
@@ -232,6 +237,7 @@ class MainWindow(QMainWindow):
         c.set_bev(False)
         c.set_undistort(False)
         c.set_intrinsics_lock(False)
+        c.set_stream_url(str(self.settings.value("stream/last_url", "") or ""))
         c.set_output_dir(self.output_dir)
         self.viewport.set_alpha(45)
         self.viewport.set_depth_range(0.3, self.bev_range)
@@ -276,20 +282,49 @@ class MainWindow(QMainWindow):
         self._open_source(source, "camera")
         self.setWindowTitle(f"OV-M3D — Camera {index}")
 
+    def _on_stream_connect(self):
+        url = self.controls.stream_url().strip()
+        if not url:
+            self.controls.set_status("Stream URL хоосон байна.")
+            return
+        if not url.lower().startswith(("http://", "https://", "rtsp://", "rtsps://")):
+            self.controls.set_status("Stream URL http(s) эсвэл rtsp(s) байна.")
+            return
+        self.open_stream(url)
+
+    def open_stream(self, url):
+        url = str(url).strip()
+        try:
+            source = CameraSource(url, apply_undistort=False,
+                                  apply_calibration=False,
+                                  calibration=self.calibration)
+        except (MediaError, ValueError) as exc:
+            self.controls.set_status(f"Stream URL буруу: {exc}")
+            return
+        self._stream_pending_url = url
+        self.controls.set_stream_url(url)
+        self._open_source(source, "camera")
+        self.setWindowTitle("OV-M3D — IP Camera Stream")
+
     def _open_source(self, source, kind):
         self._stop_recording()
         if self.capture is not None:
             self.capture.stop()
             self.capture.deleteLater()
             self.capture = None
-        self.source_ref = (f"camera:{source.index}" if kind == "camera"
+        self.source_ref = (str(source.index) if kind == "camera"
                            else str(getattr(source, "path", "")))
+        self.is_stream = bool(getattr(source, "is_stream", False))
+        if not self.is_stream:
+            self._stream_pending_url = None
         self._source_fps = None
         self.generation.next()
-        self.undistort_enabled = kind == "camera"
+        self.undistort_enabled = bool(
+            getattr(source, "apply_undistort", kind == "camera"))
         self.controls.set_undistort(self.undistort_enabled)
         self.controls.set_source(kind, fps=getattr(source, "fps", None),
-                                 frame_count=getattr(source, "frame_count", None))
+                                 frame_count=getattr(source, "frame_count", None),
+                                 stream=self.is_stream)
         self.source_kind = kind
         self.last_job = None
         self.current_frame = None
@@ -330,6 +365,7 @@ class MainWindow(QMainWindow):
         self.current_frame = job.frame.bgr.copy()
         self.current_frame_index = job.frame.index
         self.source_kind = job.source_kind
+        self.is_stream = bool(job.is_stream)
         now = time.monotonic()
         if self._last_frame_at is not None:
             delta = max(1e-6, now - self._last_frame_at)
@@ -348,7 +384,7 @@ class MainWindow(QMainWindow):
             self.pairs = []
         if not self.intrinsics_locked:
             self._resolve_for_frame(job.frame.bgr.shape[1], job.frame.bgr.shape[0],
-                                    job.source_kind)
+                                    job.source_kind, job.is_stream)
         self.controls.set_frame(self.current_frame_index)
         self.controls.set_playback(
             self.capture.paused if self.capture is not None else True,
@@ -387,6 +423,9 @@ class MainWindow(QMainWindow):
             self._depth_device = str(device)
 
     def _on_worker_error(self, message):
+        if self._stream_pending_url is not None:
+            self._stream_pending_url = None
+            self.is_stream = False
         self.controls.set_status(f"Алдаа: {message}")
         self.statusBar().showMessage(str(message), 8000)
 
@@ -395,10 +434,17 @@ class MainWindow(QMainWindow):
         fps = info.get("fps")
         count = info.get("frame_count")
         self.source_kind = kind
+        self.is_stream = bool(info.get("is_stream", self.is_stream))
         self._source_fps = float(fps) if fps else None
-        self.controls.set_source(kind, fps=fps, frame_count=count)
+        self.controls.set_source(kind, fps=fps, frame_count=count,
+                                 stream=self.is_stream)
         self.controls.set_undistort(self.undistort_enabled)
-        self.controls.set_status(f"Эх сурвалж: {kind}")
+        if self.is_stream and self._stream_pending_url:
+            self.settings.setValue("stream/last_url", self._stream_pending_url)
+            self.settings.sync()
+            self._stream_pending_url = None
+        self.controls.set_status(
+            "Сүлжээний камер: амьд" if self.is_stream else f"Эх сурвалж: {kind}")
         if kind == "video":
             self.controls.set_playback(False, 0)
         elif kind == "image":
@@ -409,10 +455,10 @@ class MainWindow(QMainWindow):
         self.controls.set_playback(True, self.current_frame_index)
 
     # ---- parameter callbacks -------------------------------------------
-    def _resolve_for_frame(self, width, height, kind):
+    def _resolve_for_frame(self, width, height, kind, is_stream=False):
         resolved = resolve_intrinsics(
             self.calibration, width, height,
-            apply_calibration=(kind == "camera"),
+            apply_calibration=(kind == "camera" and not is_stream),
             hfov_deg=DEFAULT_HFOV_DEG,
         )
         self._set_intrinsics(resolved)
@@ -448,7 +494,7 @@ class MainWindow(QMainWindow):
         self.controls.set_intrinsics_lock(False)
         if self.current_frame is not None:
             h, w = self.current_frame.shape[:2]
-            self._resolve_for_frame(w, h, self.source_kind or "image")
+            self._resolve_for_frame(w, h, self.source_kind or "image", self.is_stream)
             self.smoother.reset()
             self._refresh_measurements(reset_smoother=True)
 
@@ -456,7 +502,7 @@ class MainWindow(QMainWindow):
         self.intrinsics_locked = bool(locked)
         if not locked and self.current_frame is not None:
             h, w = self.current_frame.shape[:2]
-            self._resolve_for_frame(w, h, self.source_kind or "image")
+            self._resolve_for_frame(w, h, self.source_kind or "image", self.is_stream)
             self._refresh_measurements()
 
     def _on_prompts(self, words):

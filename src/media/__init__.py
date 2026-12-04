@@ -21,6 +21,7 @@ from .media_source import (
     MediaError,
     MediaSource,
     VideoSource,
+    open_media_source,
     read_image,
     resolve_intrinsics,
 )
@@ -41,6 +42,7 @@ __all__ = [
     "even_size",
     "fit_frame",
     "measurement_rows",
+    "open_media_source",
     "read_image",
     "resolve_intrinsics",
     "save_csv",

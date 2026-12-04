@@ -414,42 +414,89 @@ class VideoSource(MediaSource):
         self._invalidate_intrinsics()
 
 
+STREAM_SCHEMES = ("http://", "https://", "rtsp://", "rtsps://")
+
+
 class CameraSource(MediaSource):
-    """USB камер; seek/step байхгүй, зөвхөн амьд урсгал."""
+    """USB камер эсвэл IP camera/HTTP MJPEG/RTSP сүлжээний урсгал."""
 
     kind = "camera"
     is_live = True
 
-    def __init__(self, index: int = 0, width: int | None = None,
-                 height: int | None = None, *, apply_undistort: bool = True,
-                 apply_calibration: bool = True, calibration=None,
+    def __init__(self, index: int | str = 0, width: int | None = None,
+                 height: int | None = None, *, apply_undistort: bool | None = None,
+                 apply_calibration: bool | None = None, calibration=None,
                  hfov_deg: float = DEFAULT_HFOV_DEG):
-        super().__init__(apply_undistort=apply_undistort,
-                         apply_calibration=apply_calibration,
-                         calibration=calibration, hfov_deg=hfov_deg)
-        if isinstance(index, bool) or not isinstance(index, (int, np.integer)) or index < 0:
-            raise ValueError("Камерын дугаар сөрөг бус бүхэл тоо байна.")
+        if isinstance(index, str):
+            stream_url = index.strip()
+            if not stream_url.lower().startswith(STREAM_SCHEMES):
+                raise MediaError(
+                    "Stream URL нь http://, https://, rtsp:// эсвэл rtsps:// байна.")
+            self.is_stream = True
+            self.index = stream_url
+            if apply_undistort is None:
+                apply_undistort = False
+            if apply_calibration is None:
+                apply_calibration = False
+        else:
+            if (isinstance(index, bool)
+                    or not isinstance(index, (int, np.integer)) or index < 0):
+                raise ValueError("Камерын дугаар сөрөг бус бүхэл тоо байна.")
+            self.is_stream = False
+            self.index = int(index)
+            if apply_undistort is None:
+                apply_undistort = True
+            if apply_calibration is None:
+                apply_calibration = True
         if width is not None and int(width) <= 0:
             raise ValueError("Камерын өргөн эерэг байна.")
         if height is not None and int(height) <= 0:
             raise ValueError("Камерын өндөр эерэг байна.")
-        self.index = int(index)
+        super().__init__(apply_undistort=bool(apply_undistort),
+                         apply_calibration=bool(apply_calibration),
+                         calibration=calibration, hfov_deg=hfov_deg)
         self.width = int(width) if width is not None else None
         self.height = int(height) if height is not None else None
         self._capture = None
         self._started_at = 0.0
 
+    @staticmethod
+    def _set_stream_timeouts(capture):
+        for name, value in (("CAP_PROP_OPEN_TIMEOUT_MSEC", 5000),
+                            ("CAP_PROP_READ_TIMEOUT_MSEC", 5000)):
+            prop = getattr(cv2, name, None)
+            if prop is not None:
+                try:
+                    capture.set(prop, value)
+                except Exception:
+                    pass
+
+    def _open_stream(self):
+        capture = cv2.VideoCapture()
+        self._set_stream_timeouts(capture)
+        try:
+            opened = bool(capture.open(self.index, cv2.CAP_FFMPEG))
+        except Exception:
+            opened = False
+        if not opened or not capture.isOpened():
+            capture.release()
+            raise MediaError(f"Сүлжээний камерт холбогдсонгүй: {self.index}")
+        return capture
+
     def open(self):
         if self._opened:
             self.release()
-        backend = cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY
-        capture = cv2.VideoCapture(self.index, backend)
-        if not capture.isOpened() and backend != cv2.CAP_ANY:
-            capture.release()
-            capture = cv2.VideoCapture(self.index)
-        if not capture.isOpened():
-            capture.release()
-            raise MediaError(f"Камерыг нээж чадсангүй. index={self.index}")
+        if self.is_stream:
+            capture = self._open_stream()
+        else:
+            backend = cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY
+            capture = cv2.VideoCapture(self.index, backend)
+            if not capture.isOpened() and backend != cv2.CAP_ANY:
+                capture.release()
+                capture = cv2.VideoCapture(self.index)
+            if not capture.isOpened():
+                capture.release()
+                raise MediaError(f"Камерыг нээж чадсангүй. index={self.index}")
         if self.width is not None:
             capture.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
         if self.height is not None:
@@ -467,8 +514,15 @@ class CameraSource(MediaSource):
 
     def read(self) -> Frame | None:
         self._require_open()
-        ok, frame = self._capture.read()
+        try:
+            ok, frame = self._capture.read()
+        except Exception as exc:
+            if self.is_stream:
+                raise MediaError(f"Сүлжээний урсгал тасарлаа: {self.index}") from exc
+            return None
         if not ok:
+            if self.is_stream:
+                raise MediaError(f"Сүлжээний урсгал хаагдлаа: {self.index}")
             return None
         self._current_index += 1
         return self._prepare(frame, self._current_index,
@@ -498,3 +552,23 @@ class CameraSource(MediaSource):
         self._opened = False
         self._current_index = -1
         self._invalidate_intrinsics()
+
+
+def open_media_source(source, **kwargs):
+    """int/URL/зам эх сурвалжийг тохирох MediaSource болгоно."""
+    if isinstance(source, bool):
+        raise MediaError("Эх сурвалж int, URL эсвэл файлын зам байна.")
+    if isinstance(source, (int, np.integer)):
+        return CameraSource(int(source), **kwargs)
+    if isinstance(source, (str, Path)):
+        text = str(source)
+        if text.lower().startswith(STREAM_SCHEMES):
+            return CameraSource(text, **kwargs)
+        path = Path(text)
+        suffix = path.suffix.lower()
+        if suffix in IMAGE_SUFFIXES:
+            return ImageSource(path, **kwargs)
+        if suffix in VIDEO_SUFFIXES:
+            return VideoSource(path, **kwargs)
+        raise MediaError(f"Дэмжигдэхгүй эх сурвалж: {source}")
+    raise MediaError(f"Дэмжигдэхгүй эх сурвалж: {source}")

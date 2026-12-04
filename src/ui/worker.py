@@ -93,6 +93,7 @@ class FrameJob:
     intrinsics: CameraIntrinsics
     track: bool = True
     source_kind: str = "video"
+    is_stream: bool = False
 
 
 @dataclass(frozen=True)
@@ -550,6 +551,7 @@ class CaptureWorker(_WorkerBase):
             intrinsics=intrinsics,
             track=self._source.kind != "image",
             source_kind=self._source.kind,
+            is_stream=getattr(self._source, "is_stream", False),
         )
         self.frame_ready.emit(job)
         with self._control:
@@ -590,6 +592,7 @@ class CaptureWorker(_WorkerBase):
                     self.source_changed.emit({
                         "kind": payload.kind, "fps": payload.fps,
                         "frame_count": payload.frame_count,
+                        "is_stream": getattr(payload, "is_stream", False),
                     })
                 elif kind == "undistort":
                     self._apply_undistort = payload
@@ -610,6 +613,7 @@ class CaptureWorker(_WorkerBase):
             self.source_changed.emit({
                 "kind": self._source.kind, "fps": self._source.fps,
                 "frame_count": self._source.frame_count,
+                "is_stream": getattr(self._source, "is_stream", False),
             })
             while not self._should_stop():
                 self._process_commands()

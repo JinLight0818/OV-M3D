@@ -7,11 +7,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 import pytest
 
+from src.media.media_source import CameraIntrinsics, Frame
+from src.ui import main_window as main_window_module
 from src.ui.main_window import MainWindow
 from src.ui.worker import DepthWorker, DetectorWorker, Generation
 
@@ -176,3 +178,97 @@ def test_main_window_smoke(tmp_path, app):
 
     assert detector.isRunning() is False
     assert depth.isRunning() is False
+
+
+class FakeStreamSource:
+    kind = "camera"
+    is_live = True
+    is_stream = True
+    fps = 20.0
+    frame_count = None
+    apply_undistort = False
+    apply_calibration = False
+
+    def __init__(self, url):
+        self.index = url
+        self.intrinsics = CameraIntrinsics(50.0, 50.0, 32.0, 24.0, 64, 48)
+        self._read = 0
+        self.released = False
+        self.undistort = []
+
+    def set_undistort(self, enabled):
+        self.undistort.append(bool(enabled))
+
+    def open(self):
+        self._read = 0
+
+    def read(self):
+        if self._read:
+            return None
+        self._read += 1
+        return Frame(np.full((48, 64, 3), 70, np.uint8), 0, 0.0, True)
+
+    def release(self):
+        self.released = True
+
+
+def test_stream_url_ui_and_qsettings(tmp_path, app, monkeypatch):
+    url = "http://192.168.1.20:8080/video"
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    generation = Generation()
+    detector = DetectorWorker({}, generation,
+                              detector_factory=lambda config: StubDetector())
+    depth = DepthWorker({}, generation,
+                        depth_factory=lambda config: StubDepth())
+    config = {
+        "detector": {"confidence": 0.1, "prompts": ["cup"],
+                     "ir_path": "models/detector.xml"},
+        "depth": {"device": "CPU", "depth_scale": 1.0,
+                  "ir_path": "models/depth.xml"},
+        "sampling": {"fraction": 0.38, "percentile": 30},
+        "smoothing": {"method": "ema", "alpha": 0.35},
+        "bev_range_m": 4.0,
+        "proximity_warning_m": 0.30,
+    }
+    monkeypatch.setattr(main_window_module, "CameraSource",
+                        lambda value, **kwargs: FakeStreamSource(value))
+    window = MainWindow(config=config, detector_worker=detector,
+                        depth_worker=depth, generation=generation,
+                        settings=settings)
+    window.resize(1000, 720)
+    window.show()
+    app.processEvents()
+    try:
+        window.controls.stream_url_edit.setText("ftp://bad-stream")
+        window.controls.connect_stream_button.click()
+        app.processEvents()
+        assert "http" in window.controls.status_label.text()
+
+        window.controls.stream_url_edit.setText(url)
+        window.controls.connect_stream_button.click()
+        assert wait_until(app, lambda: window.current_frame is not None)
+        assert window.source_kind == "camera"
+        assert window.is_stream is True
+        assert window.intrinsics.origin == "fallback"
+        assert wait_until(app, lambda: settings.value("stream/last_url") == url)
+        assert "IP camera" in window.controls.source_label.text()
+    finally:
+        window.shutdown()
+        window.close()
+        app.processEvents()
+
+    # A fresh window loads the last successful URL from QSettings.
+    generation2 = Generation()
+    detector2 = DetectorWorker({}, generation2,
+                               detector_factory=lambda config: StubDetector())
+    depth2 = DepthWorker({}, generation2,
+                         depth_factory=lambda config: StubDepth())
+    window2 = MainWindow(config=config, detector_worker=detector2,
+                         depth_worker=depth2, generation=generation2,
+                         settings=settings)
+    try:
+        assert window2.controls.stream_url() == url
+    finally:
+        window2.shutdown()
+        window2.close()
+        app.processEvents()
