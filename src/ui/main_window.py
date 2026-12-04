@@ -1,7 +1,9 @@
 """OV-M3D-ийн PySide6 desktop цонх."""
 
+import argparse
 from dataclasses import replace
 from datetime import datetime
+import os
 from pathlib import Path
 import sys
 import time
@@ -38,6 +40,7 @@ from src.media.media_source import (
     resolve_intrinsics,
 )
 from src.ui.controls import ControlsPanel
+from src.ui.mapping import ViewTransform
 from src.ui.viewport import Viewport
 from src.ui.worker import (
     CaptureWorker,
@@ -48,7 +51,10 @@ from src.ui.worker import (
     Generation,
 )
 
-ROOT = Path(__file__).resolve().parents[2]
+if getattr(sys, "frozen", False):
+    ROOT = Path(sys.executable).resolve().parent
+else:
+    ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG = ROOT / "config" / "default_config.yaml"
 DEFAULT_CALIBRATION = ROOT / "config" / "camera_intrinsics.yaml"
 DEFAULT_HFOV_DEG = 60.0
@@ -72,6 +78,16 @@ class MainWindow(QMainWindow):
         self.calibration = calibration
         self.detector_config = dict(config.get("detector", {}))
         self.depth_config = dict(config.get("depth", {}))
+        for key in ("detector", "depth"):
+            section = self.config.get(key, {})
+            for path_key in ("ir_path", "onnx_path", "weights"):
+                value = section.get(path_key)
+                if value:
+                    path = Path(value)
+                    if not path.is_absolute():
+                        section[path_key] = str(ROOT / path)
+        self.detector_config = dict(self.config.get("detector", {}))
+        self.depth_config = dict(self.config.get("depth", {}))
         self.depth_scale = float(self.depth_config.get("depth_scale", 1.0))
         self.depth_config["depth_scale"] = 1.0
         self.sampling = dict(config.get("sampling", {"fraction": 0.38, "percentile": 30}))
@@ -763,7 +779,71 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
 
-def main():
+def self_test():
+    """Offscreen smoke test; models/camera байхгүй ч exit 0 буцаана."""
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    try:
+        config = yaml.safe_load(DEFAULT_CONFIG.read_text(encoding="utf-8"))
+        calibration = yaml.safe_load(DEFAULT_CALIBRATION.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        print(f"SELF-TEST FAIL: config: {exc}")
+        return 2
+    print(f"SELF-TEST config: {DEFAULT_CONFIG}")
+    print(f"SELF-TEST calibration: {DEFAULT_CALIBRATION}")
+
+    view = ViewTransform(200, 100, 400, 200)
+    point = view.image_to_widget(25, 50)
+    back = view.widget_to_image(*point)
+    if back is None or not np.allclose(back, (25, 50), atol=1e-9):
+        print("SELF-TEST FAIL: ViewTransform round-trip")
+        return 2
+    print("SELF-TEST ViewTransform: OK")
+
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication([])
+    try:
+        window = MainWindow(config=config, calibration=calibration)
+        window.show()
+        app.processEvents()
+        window.shutdown()
+        window.close()
+        app.processEvents()
+    except Exception as exc:
+        print(f"SELF-TEST FAIL: MainWindow: {type(exc).__name__}: {exc}")
+        return 2
+    print("SELF-TEST MainWindow: OK")
+
+    paths = []
+    for key in ("detector", "depth"):
+        path = Path(config[key]["ir_path"])
+        paths.append(path if path.is_absolute() else ROOT / path)
+    existing = [path for path in paths if path.is_file()]
+    if not existing:
+        print("SELF-TEST Runtime: models/ байхгүй тул dummy inference-ийг алгасав.")
+        return 0
+    try:
+        from src.models.runtime import Runtime
+
+        runtime = Runtime({"backend": "openvino", "device": "CPU",
+                           "ir_path": str(existing[0])})
+        shape = tuple(1 if dim in (None, -1) else int(dim) for dim in runtime.shape)
+        output = runtime(np.zeros(shape, dtype=np.float32))
+        print(f"SELF-TEST Runtime: OK {existing[0]} device={runtime.device} "
+              f"output={tuple(output.shape)}")
+    except Exception as exc:
+        print(f"SELF-TEST FAIL: Runtime: {type(exc).__name__}: {exc}")
+        return 1
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="OV-M3D desktop")
+    parser.add_argument("--self-test", action="store_true",
+                        help="offscreen config/UI/Runtime smoke test")
+    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    if args.self_test:
+        return self_test()
     app = QApplication(sys.argv)
     window = MainWindow()
     window.show()

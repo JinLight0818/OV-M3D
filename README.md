@@ -3,6 +3,8 @@
 **Open-Vocabulary 3D Spatial Measurement (RGB + ToF Fusion)**<br>
 *Монокуляр гүн болон ToF мэдрэгчийн нэгдэлд суурилсан дурын объектын 3D хэмжилт, хяналтын систем*
 
+OpenVINO, OpenCV ба PySide6 дээр ажилладаг, Open-vocabulary объект илрүүлэлт + метрийн monocular depth + optional ToF fusion-оор локал desktop дээр 3D хэмжилт хийдэг offline-first програм.
+
 Вебкам руу аяга, утас хоёрыг харуулж, `cup, phone` гэж оруулна. Програм биет бүрд дугаар оноож, камераас биет хүртэлх шулуун зай, харагдах өргөн ба өндөр, хоёр биетийн хоорондох орон зайн зайг харуулна. Өнгөт дүрсийг дангаар нь ашиглах эсвэл ESP32 (мэдрэгч унших микроконтроллер)-т холбосон ToF (гэрлийн нисэлтийн хугацаагаар зай хэмжих мэдрэгч)-ийн заалтаар гүнийг засах боломжтой.
 
 Координатын эх нь камерын оптик төв. $X$ баруун, $Y$ доош, $Z$ урагш чиглэнэ. Хэмжилтийн цэг нь илэрсэн хүрээний төв цацраг дээр, харагдах гадаргуугийн төлөөлөх гүнд оршино. Налуу биет, халхлагдсан ирмэг, сул илрүүлэлтээс шалтгаалж тооцсон өргөн, өндөр нь шугамаар хэмжсэн хэмжээнээс зөрнө. Дэлгэц дээрх хайрцгийн арын ирмэг нь дүрслэлийн зориулалттай. Шалгалтын самбар зөвхөн калибровк хийхэд хэрэгтэй.
@@ -12,16 +14,57 @@
 Зорилтот орчин нь Ubuntu 26.04 LTS (урт хугацааны дэмжлэгтэй систем), Intel Core 5 120U, 16 ГБ санах ой, Intel-ийн нэгдсэн графиктай зөөврийн компьютер. GNOME Wayland (цонхны орчин) дээр ажиллуулах скрипт XWayland (X11 цонх ажиллуулах давхарга)-ийг сонгодог. Командуудыг төслийн үндсээс ажиллуулна.
 
 ```bash
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -e ".[desktop,dev]"
+python -m src.models.export_openvino
+python scripts/fetch_samples.py --category indoor_objects
+ov-m3d-desktop
+python -m pytest -q
+```
+
+Эсвэл Ubuntu дээр бүрэн орчин үүсгэхэд:
+
+```bash
 bash scripts/setup_ubuntu.sh
 source .venv/bin/activate
-python -m pytest -q
 python -m src.models.export_openvino
 bash scripts/run_demo.sh --source 0
 ```
 
-Суулгагч Python 3.12 орчин үүсгэж, PyTorch (мэдрэлийн сүлжээний сан)-ийн CPU (төв процессор)-ийн хувилбарыг сонгоно. Анхны суулгалт ба жин хөрвүүлэлтэд сүлжээ шаардлагатай. Хөрвүүлэгч YOLO-World-v2-S (текстээр нэрлэсэн биет илрүүлэгч)-ийн `yolov8s-worldv2.pt` болон Depth Anything V2 Metric Indoor Small (дотор орчны гүнийг метрээр таамаглах жижиг загвар)-ийг татна. Ангиллаа `config/default_config.yaml` дотор сонгоод хөрвүүлнэ. `models/` хавтсанд тогтмол үгсийн жагсаалт, ONNX (загвар солилцох хэлбэр), OpenVINO IR (Intel-ийн гүйцэтгэгчийн завсрын дүрслэл)-ийн `.xml` бүтэц ба `.bin` жин гарна. [Илрүүлэгчийн заавар](https://docs.ultralytics.com/models/yolo-world/) · [Метрийн гүний жин](https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf)
+`pip install -e ".[desktop,dev]"` нь PySide6-Essentials, тестийн pytest-ийг нэмнэ.
+`pip install -e ".[packaging]"` нь PyInstaller-ийг нэмнэ. Python 3.12-ыг зөвлөнө.
+Анхны суулгалт ба жин хөрвүүлэлтэд сүлжээ шаардлагатай. Хөрвүүлэгч
+YOLO-World-v2-S (текстээр нэрлэсэн биет илрүүлэгч)-ийн `yolov8s-worldv2.pt`
+болон Depth Anything V2 Metric Indoor Small (дотор орчны гүнийг метрээр
+таамаглах жижиг загвар)-ийг татна. Ангиллаа `config/default_config.yaml`
+дотор сонгоод хөрвүүлнэ. `models/` хавтсанд тогтмол үгсийн жагсаалт, ONNX
+(загвар солилцох хэлбэр), OpenVINO IR (Intel-ийн гүйцэтгэгчийн завсрын
+дүрслэл)-ийн `.xml` бүтэц ба `.bin` жин гарна.
+[Илрүүлэгчийн заавар](https://docs.ultralytics.com/models/yolo-world/) ·
+[Метрийн гүний жин](https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf)
 
-Камер, цуваа порт эсвэл график төхөөрөмжид эрх хүрэлцэхгүй бол дараах тушаалаар хэрэглэгчээ харгалзах бүлэгт нэмээд системээс гарч дахин нэвтэрнэ. `clinfo -l` нь OpenCL (график төхөөрөмжид тооцоолол ажиллуулах орчин)-ийн төхөөрөмжийг жагсаана. Гүний загвар GPU (график процессор) ашиглах боломжгүй үед CPU дээр үргэлжилнэ. [Intel-ийн тохиргоо](https://docs.openvino.ai/2024/get-started/configurations/configurations-intel-gpu.html)
+### Desktop self-test ба packaging
+
+```bash
+# GUI/config/ViewTransform/Runtime-ийг offscreen горимд шалгах
+python -m src.ui.main_window --self-test
+ov-m3d-desktop --self-test
+
+# PyInstaller one-dir (fixed-vocab, torchгүй)
+python scripts/build_desktop.py --dry-run
+python scripts/build_desktop.py --self-test
+
+# Dynamic prompt fallback-тай бүрэн build (том)
+python scripts/build_desktop.py --full --self-test
+```
+
+`build_desktop.py` нь `config/`, `assets/docs/`, локал `models/`-ийг
+executable-ийн хажууд хуулна; Windows/Linux дээр `os.pathsep`-ийг ашиглана.
+`models/` байхгүй бол тодорхой анхааруулга өгөөд үргэлжлүүлнэ; self-test
+модельгүй үед Runtime dummy inference-ийг алгасаад exit 0 буцаана.
+
+Камер, цуваа порт эсвэл график төхөөрөмжид эрх хүрэлцэхгүй бол дараах тушаалаар хэрэглэгчээ харгалзах бүлэгт нэмээд системээс гарч дахин нэвтэрнэ. `clinfo -l` нь OpenCL (график төхөөрөмжид тооцоолол ажиллуулах орчин)-ийн төхөөрөмжийг жагсаана. Desktop UI дээр Depth төхөөрөмжийг `AUTO`, `CPU`, `GPU`-аас сонгоно; Intel iGPU/OpenCL ажиллахгүй бол OpenVINO автоматаар CPU руу шилжиж, HUD дээр бодит төхөөрөмж харагдана. [Intel-ийн тохиргоо](https://docs.openvino.ai/2024/get-started/configurations/configurations-intel-gpu.html)
 
 ```bash
 sudo usermod -aG render,video,dialout "$USER"
