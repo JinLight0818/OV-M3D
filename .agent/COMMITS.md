@@ -17,6 +17,8 @@ were not reset or amended.
 | `856565b` | `fix(detection): accept padded class channels in YOLO tensors` |
 | `391eb50` | `docs: update test count and padded detector layout` |
 | `0bdd9de` | `chore: ignore the model export virtualenv` |
+| `88dc84a` | `docs(agent): refresh iPhone commit log` |
+| `db2c1fc` | `docs(agent): refine final verification notes` |
 
 The partial `.gitignore` commits include only the iOS additions; pre-existing
 desktop `.gitignore` edits remain unstaged in the working tree. Other unstaged
