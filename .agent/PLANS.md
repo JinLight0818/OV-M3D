@@ -18,7 +18,7 @@ modified.
   filtering, 38% centre patch, linear 30th percentile, 0.5 valid-ratio gate,
   border clipping, object visible W×H, radial distance, pairwise distance and
   0.30 m proximity, EMA with discontinuity/source reset, IoU ByteTrack-style
-  two-stage tracker, A→B ruler sampling. 89 XCTest cases.
+  two-stage tracker, A→B ruler sampling. 90 XCTest cases.
 - [x] **M2 Export (Linux-tested).** Python-compatible snapshot keys including
   null sensor fields, session document, atomic JSON/CSV writes, exact CSV column
   order, UTF-8 BOM, escaping and round-trip tests.
@@ -28,7 +28,7 @@ modified.
   throttle, interruptions, permission denial, Mongolian messages.
 - [x] **M4 Detection (logic Linux-tested; adapter Mac-only).** Vision
   `VNCoreMLRequest`, YOLO-World export script, class list sidecar, letterbox,
-  raw and split confidence/coordinates decoding, auto normalized/pixel handling,
+  raw/split padded confidence/coordinates decoding, auto normalized/pixel handling,
   class-aware NMS, class filtering. `scripts/export_coreml.py`,
   `scripts/fetch_models.sh`.
 - [x] **M5 UI (Mac-only source).** SwiftUI camera, overlay boxes/labels/track id,
@@ -99,7 +99,7 @@ modified.
 
 ### Verified here (Linux)
 
-- `swift test`: **89 tests, 0 failures**.
+- `swift test`: **90 tests, 0 failures**.
 - `swift build` debug and release: success.
 - XcodeGen built from source on Linux; `xcodegen generate` produced
   `OVM3D.xcodeproj` from `project.yml`, with the local Swift package and model

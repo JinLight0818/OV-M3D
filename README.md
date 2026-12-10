@@ -124,7 +124,7 @@ CC-BY-NC-4.0. Гэхдээ HF дээрх metric small картад license та�
 ```text
 Package.swift                     OVM3DCore (Linux дээр тестлэгдэнэ)
 Sources/OVM3DCore/                Цэвэр Swift: геометр, sampling, tracker, export
-Tests/OVM3DCoreTests/             89 XCTest
+Tests/OVM3DCoreTests/             90 XCTest
 OVM3DApp/Sources/                 ARKit, Vision, Core ML, SwiftUI (Mac-only)
 OVM3DApp/Resources/Models/        git-д орохгүй .mlmodelc загварууд
 project.yml                       XcodeGen-ээр .xcodeproj үүсгэнэ
@@ -144,9 +144,9 @@ Linux дээр Apple framework-гүй цөмийг шалгана:
 swift test
 ```
 
-Одоогийн байдал: **89 тест, 0 failure**. Тестүүд нь back-projection, intrinsics
+Одоогийн байдал: **90 тест, 0 failure**. Тестүүд нь back-projection, intrinsics
 масштаб, patch percentile, valid ratio, object W×H, pair distance, EMA,
-ByteTrack-style tracker, YOLO decode/NMS (raw ба split layout), aspect-fill
+ByteTrack-style tracker, YOLO decode/NMS (raw, split, padded layout), aspect-fill
 transform, snapshot/CSV/session, calibration, mailbox зэргийг хамарна.
 
 Mac дээр:

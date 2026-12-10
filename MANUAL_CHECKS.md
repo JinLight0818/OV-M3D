@@ -7,7 +7,7 @@ Linux дээр `swift test` ажиллана. Доорх зүйлсийг Mac б
 
 ## 0. Linux дээр хийгдсэн шалгалт
 
-- [x] `swift test` — 89 тест, 0 failure (Apple framework-гүй `OVM3DCore`).
+- [x] `swift test` — 90 тест, 0 failure (Apple framework-гүй `OVM3DCore`).
 - [x] `python3 -m py_compile scripts/export_coreml.py`.
 - [x] `bash -n scripts/fetch_models.sh`.
 - [x] `swift build` (Linux, debug) — success.
@@ -103,7 +103,8 @@ Linux дээр `swift test` ажиллана. Доорх зүйлсийг Mac б
 ## 6. Танигч / Vision / Core ML
 
 - [ ] `coremltools`-оор `OVM3DDetector.mlpackage`-ийн output names, shapes,
-      coordinate normalization-ыг хэвлэж тэмдэглэнэ. `// VERIFY-ON-MAC`.
+      coordinate normalization, padded class channels (жишээ нь 80) байгаа эсэхийг
+      хэвлэж тэмдэглэнэ. `// VERIFY-ON-MAC`.
 - [ ] Хэрэв гаралт нь `confidence` + `coordinates` бол `decodeSplit`; нэг tensor
       бол `YOLODecoder` ашиглагдана. Аль ч тохиолдолд box нь объектын эргэн тойронд
       яг таарна.

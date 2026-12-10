@@ -4,22 +4,22 @@
 
 OV-M3D-ийн iPhone хувилбарын бүх эх код, Linux дээр тестлэгдэх цөм, XcodeGen
 төсөл, Core ML экспортын скрипт, монгол хэлний заавар болон гар шалгалтын
-жагсаалтыг бичсэн. Linux дээр `swift test` **89 тест, 0 failure** өгсөн.
+жагсаалтыг бичсэн. Linux дээр `swift test` **90 тест, 0 failure** өгсөн.
 Apple framework ашигладаг апп хэсгийг энд compile/ажиллуулах боломжгүй тул
 Mac дээрх эхний алхмууд болон бүх эргэлзээтэй API-г MANUAL_CHECKS.md-д нарийвчлан
 оруулсан.
 
 ## Юу батлагдсан (Linux)
 
-- `swift test` — 89 meaningful XCTest:
+- `swift test` — 90 meaningful XCTest:
   - back-projection, radial distance, intrinsics scaling, rotation;
   - depth valid range, confidence, 38% patch, 30th percentile, valid ratio;
   - object XYZ, visible W×H, border/tiny box, pairwise distance, 0.30 m threshold;
   - ruler median patch, valid ratio, border clipping, ΔXYZ;
   - EMA alpha, dimensions, source reset, jump rejection;
   - IoU tracker: two-stage high/low association, IDs, loss/recovery, expiry;
-  - YOLO raw/split output decode, letterbox, normalized coordinates, class-aware
-    NMS, class filtering;
+  - YOLO raw/split/padded output decode, letterbox, normalized coordinates,
+    class-aware NMS, class filtering;
   - snapshot keys/round-trip, atomic JSON/CSV, UTF-8 BOM, CSV escaping, session;
   - per-device calibration median/apply/key, aspect-fill view transform;
   - frame analyzer, calibration scale, depth-source reset, capacity-1 mailbox.
