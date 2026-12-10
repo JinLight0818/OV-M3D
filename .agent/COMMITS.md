@@ -11,7 +11,13 @@ were not reset or amended.
 | `c5c3862` | `build(models): add Core ML export and fetch scripts` |
 | `18e9da7` | `docs(iphone): add Mongolian guide, plan and manual checks` |
 | `c54093a` | `chore: ignore Swift package and Core ML build outputs` |
+| `d938acf` | `docs(agent): record iPhone commit log` |
+| `38257c5` | `fix(ios): copy compiled models in build phase and show XYZ` |
+| `cefb868` | `docs(models): record license checks and XcodeGen verification` |
+| `856565b` | `fix(detection): accept padded class channels in YOLO tensors` |
+| `391eb50` | `docs: update test count and padded detector layout` |
+| `0bdd9de` | `chore: ignore the model export virtualenv` |
 
-The partial `.gitignore` commit includes only the iOS additions; pre-existing
+The partial `.gitignore` commits include only the iOS additions; pre-existing
 desktop `.gitignore` edits remain unstaged in the working tree. Other unstaged
 desktop changes from earlier work were deliberately left alone.
