@@ -2,7 +2,6 @@ import CoreGraphics
 import CoreImage
 import CoreVideo
 import Foundation
-import ImageIO
 import OVM3DCore
 
 enum ImageFactory {
@@ -76,31 +75,6 @@ enum ImageFactory {
             decode: nil,
             shouldInterpolate: true,
             intent: .defaultIntent
-        )
-    }
-
-    static func pngData(from image: CGImage) -> Data? {
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(
-            data,
-            "public.png" as CFString,
-            1,
-            nil
-        ) else {
-            return nil
-        }
-        CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination) else { return nil }
-        return data as Data
-    }
-}
-
-extension PixelPoint {
-    func scaled(from source: PixelSize, to target: PixelSize) -> PixelPoint {
-        guard source.isValid, target.isValid else { return self }
-        return PixelPoint(
-            x: x * Double(target.width) / Double(source.width),
-            y: y * Double(target.height) / Double(source.height)
         )
     }
 }

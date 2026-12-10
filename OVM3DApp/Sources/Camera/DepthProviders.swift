@@ -114,7 +114,6 @@ final class CoreMLDepthProvider: DepthProvider {
     private let inputName: String
     private let inputSize: PixelSize
     private let outputNames: [String]
-    private let context = CIContext(options: [.cacheIntermediates: false])
 
     init(bundle: Bundle = .main) throws {
         guard let url = Self.modelURL(in: bundle) else {
