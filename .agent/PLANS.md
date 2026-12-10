@@ -67,9 +67,9 @@ modified.
   therefore targets `Depth-Anything-V2-Metric-Indoor-Small-hf` exported by this
   repo's script. The Apple build/licence were checked but it is not bundled or
   used for metric measurements.
-- XcodeGen can only be verified on macOS. The project spec is YAML-valid and
-  uses optional model resources so the app can be generated without the large
-  binaries.
+- XcodeGen generation was verified on Linux by building XcodeGen from source;
+  only the Xcode/iOS build remains Mac-only. The project uses a post-build copy
+  phase so the app can be generated and built without the large binaries.
 
 ## Decision Log
 
@@ -84,7 +84,8 @@ modified.
 - Store the calibration profile keyed by machine identifier plus native sensor
   resolution. LiDAR never applies the scale.
 - Build `.mlmodelc` in `fetch_models.sh` with `coremlcompiler` instead of
-  committing 50 MB+ packages. XcodeGen resources point only at compiled models.
+  committing 50 MB+ packages. XcodeGen copies compiled models with a post-build
+  phase only when they are present.
 - Snapshot `mode` keeps Python semantics (`lidar`/`mono`), not the UI segmented
   mode. Snapshot objects include `xyz_m`, `width_cm`, `height_cm`.
 - Use metric Depth Anything V2 Small rather than Apple's relative build because
@@ -100,6 +101,9 @@ modified.
 
 - `swift test`: **89 tests, 0 failures**.
 - `swift build` debug and release: success.
+- XcodeGen built from source on Linux; `xcodegen generate` produced
+  `OVM3D.xcodeproj` from `project.yml`, with the local Swift package and model
+  copy script phase.
 - `python3 -m py_compile scripts/export_coreml.py`: success.
 - `bash -n scripts/fetch_models.sh`: success.
 - YAML parses; project name/bundle id/source entries correct.
@@ -108,7 +112,7 @@ modified.
 
 ### Not verified here
 
-- `xcodegen generate`, `xcodebuild`, iOS Simulator/device launch.
+- `xcodebuild`, iOS Simulator/device launch.
 - ARKit camera preview and sceneDepth/confidence buffers.
 - Vision/Core ML model loading, output layout and letterbox alignment.
 - SwiftUI layout/overlay/hit test in all orientations.

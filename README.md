@@ -89,8 +89,9 @@ class-aware. Гаралтын layout-ыг Mac дээр `MANUAL_CHECKS.md`-ийн
 
 Apple-ийн нийтэлсэн `DepthAnythingV2SmallF16` нь **харьцангуй** гүн гаргадаг
 тул метрийн XYZ-д шууд ашиглахгүй. Тиймээс метрийн indoor Small хувилбарыг
-экспортлоно. Small checkpoint Apache-2.0; base/large нь non-commercial тул
-солихыг хориглоно.
+экспортлоно. Upstream-ийн мэдээлснээр Small нь Apache-2.0, base/large нь
+CC-BY-NC-4.0. Гэхдээ HF дээрх metric small картад license талбар давтагдаагүй
+тул түгээхийн өмнө THIRD_PARTY_NOTICES.md-ийн дагуу баталгаажуулна.
 
 ## Хэрэглээ
 
@@ -130,6 +131,7 @@ project.yml                       XcodeGen-ээр .xcodeproj үүсгэнэ
 scripts/export_coreml.py          YOLO-World + метрийн гүн export
 scripts/fetch_models.sh           Mac дээр загвар бэлтгэх, compile хийх
 MANUAL_CHECKS.md                  Mac/device шалгалтын жагсаалт
+THIRD_PARTY_NOTICES.md            Загвар/фреймворкийн лицензийн тэмдэглэл
 .agent/PLANS.md                   ExecPlan
 .agent/REPORT.md                  Эцсийн тайлан
 ```
@@ -194,7 +196,8 @@ xcodebuild -project OVM3D.xcodeproj -scheme OVM3D \
 - Үнэгүй Apple ID-ийн provisioning 7 хоног; App Store release, cloud,
   accounts, Android, SLAM, model training энэ ажлын хүрээнээс гадуур.
 - Моделийн лиценз: YOLO-World/Ultralytics AGPL-3.0; Depth Anything V2 Small
-  Apache-2.0. Төслийн Python хэсэг нь AGPL-3.0.
+  Apache-2.0 (upstream); exact checkpoint-ийн license-ийг түгээхийн өмнө
+  баталгаажуулна. Төслийн Python хэсэг нь AGPL-3.0.
 - Linux дээр Apple framework-уудыг compile хийх боломжгүй. Тиймээс
   `OVM3DApp/` нь зөвхөн Mac дээр compile/ажиллана; эргэлзээтэй API бүрийг
   `// VERIFY-ON-MAC` гэж тэмдэглэж, MANUAL_CHECKS.md-д оруулсан.
@@ -217,6 +220,7 @@ xcodebuild -project OVM3D.xcodeproj -scheme OVM3D \
 
 - Python OV-M3D: https://github.com/JinLight0818/OV-M3D (AGPL-3.0)
 - YOLO-World / Ultralytics: AGPL-3.0
-- Depth Anything V2: Small checkpoint Apache-2.0; Apple-ийн Core ML build нь
+- Depth Anything V2: upstream Small нь Apache-2.0; exact metric checkpoint-ийн
+  license-ийг түгээхийн өмнө баталгаажуулна. Apple-ийн Core ML build нь
   харьцангуй гүн тул ашиглагдаагүй.
 - `OVM3DCore` нь Foundation-оос өөр Apple framework импортлохгүй.

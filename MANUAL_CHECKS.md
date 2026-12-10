@@ -11,7 +11,9 @@ Linux дээр `swift test` ажиллана. Доорх зүйлсийг Mac б
 - [x] `python3 -m py_compile scripts/export_coreml.py`.
 - [x] `bash -n scripts/fetch_models.sh`.
 - [x] `swift build` (Linux, debug) — success.
-- [ ] `xcodegen generate`, iOS build, ARKit, Vision, Core ML — Linux дээр боломжгүй.
+- [x] XcodeGen 2.x-ийг Linux дээр build хийж `xcodegen generate` ажиллуулсан;
+      `OVM3D.xcodeproj` үүссэн. (iOS build, ARKit, Vision, Core ML Linux дээр
+      боломжгүй хэвээр.)
 
 ## 1. Mac дээр build
 
@@ -19,7 +21,8 @@ Linux дээр `swift test` ажиллана. Доорх зүйлсийг Mac б
 - [ ] `scripts/fetch_models.sh --install` амжилттай; дараах файлууд байна:
       `OVM3DDetector.mlmodelc`, `OVM3DDetector.labels.json`,
       `DepthAnythingV2MetricIndoorSmall.mlmodelc`.
-- [ ] `xcodegen generate` алдаагүй; `OVM3D.xcodeproj` үүссэн.
+- [ ] `xcodegen generate` алдаагүй; `OVM3D.xcodeproj` үүссэн. Linux дээр
+      generation аль хэдийн шалгагдсан; Mac дээр зөвхөн Xcode build-ийг шалгана.
 - [ ] `xcodebuild -project OVM3D.xcodeproj -scheme OVM3D -sdk iphonesimulator
       -destination 'generic/platform=iOS Simulator' build` амжилттай.
 - [ ] Загваргүйгээр ч build болно; апп нээгдэхэд "Танигчгүй"/"Гүний загваргүй"

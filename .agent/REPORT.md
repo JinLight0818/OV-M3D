@@ -25,6 +25,9 @@ Mac дээрх эхний алхмууд болон бүх эргэлзээтэ�
   - frame analyzer, calibration scale, depth-source reset, capacity-1 mailbox.
 - `swift build` debug ба release: success.
 - `swiftc -frontend -parse` бүх app Swift файл дээр: syntax success.
+- XcodeGen 2.x-ийг Linux дээр build хийж, `xcodegen generate`-ээр
+  `OVM3D.xcodeproj` үүсгэсэн; Swift package, app target, model copy script
+  phase зөв холбогдсоныг pbxproj-оос шалгасан.
 - `python3 -m py_compile scripts/export_coreml.py`, `bash -n
   scripts/fetch_models.sh`: success.
 - `project.yml` YAML болон `Info.plist` plist parse: success; bundle id
@@ -36,7 +39,7 @@ Linux дээр Swift 6.1.2-ыг `~/.local/swift`-д гараар суулгас�
 
 ## Юу compile/ажиллаагүй (Mac-only)
 
-- `xcodegen generate`, `xcodebuild`, iOS Simulator/device launch.
+- `xcodebuild`, iOS Simulator/device launch.
 - ARKit: ARSCNView camera preview, `.sceneDepth`, ARDepthData Float32/confidence.
 - Core ML: YOLO detector output layout, Vision `.scaleFit`, metric depth model
   input/output, `.mlmodelc` bundle loading.
@@ -62,10 +65,11 @@ Linux дээр Swift 6.1.2-ыг `~/.local/swift`-д гараар суулгас�
 3. **Метрийн depth.** Apple-ийн `DepthAnythingV2SmallF16` нь relative depth тул
    метрийн XYZ-д тохиромжгүй. Small metric indoor checkpoint-ыг
    `scripts/export_coreml.py`-оор Core ML болгоно. Small checkpoint
-   Apache-2.0; base/large non-commercial.
+   upstream-ийн мэдээлснээр Apache-2.0; HF metric card-д license талбар
+   давтагдаагүй тул түгээхийн өмнө баталгаажуулна. Base/large CC-BY-NC-4.0.
 4. **Загварууд git-д орохгүй.** `.mlpackage` экспортлоод `coremlcompiler`-оор
-   `.mlmodelc` болгож, XcodeGen optional resource-оор багцална. Загваргүй үед
-   апп crash биш, монгол мессеж харуулна.
+   `.mlmodelc` болгож, XcodeGen post-build script-ээр багцална. Загваргүй
+   төслийг ч generate/build хийж болно; апп crash биш, монгол мессеж харуулна.
 5. **Detection output-ыг хоёр хэлбэрээр дэмжсэн.** Ultralytics хувилбараас
    хамаарч нэг raw tensor эсвэл `confidence`+`coordinates`; NMS, letterbox,
    normalized/pixel coordinate-ыг `OVM3DCore` дээр тестэлсэн.

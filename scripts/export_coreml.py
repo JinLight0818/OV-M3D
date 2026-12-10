@@ -149,7 +149,7 @@ def export_depth(
         minimum_deployment_target=ct.target.iOS17,
     )
     coreml_model.author = "OV-M3D contributors"
-    coreml_model.license = "Apache-2.0 (Depth Anything V2 Small)"
+    coreml_model.license = "See THIRD_PARTY_NOTICES.md; verify exact checkpoint license"
     coreml_model.short_description = "Metric indoor monocular depth in metres"
     coreml_model.user_defined_metadata.update(
         {
