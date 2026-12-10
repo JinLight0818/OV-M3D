@@ -64,7 +64,7 @@ def measure(detections, depth, k, smoothing, sampling):
 
 def run(config, source):
     camera = isinstance(source, int)
-    intrinsics = yaml.safe_load(Path(config["intrinsics"]).read_text())
+    intrinsics = yaml.safe_load(Path(config["intrinsics"]).read_text(encoding="utf-8"))
     if not intrinsics.get("calibrated", False):
         print("Камерын дотоод үзүүлэлтийг ойролцоолсон. Тоон үнэлгээний өмнө калибровк хийнэ үү.")
     with ExitStack() as stack:
@@ -168,7 +168,7 @@ def main():
                         help="тохиргооны файл")
     parser.add_argument("--source", help="камерын дугаар эсвэл бичлэгийн зам")
     args = parser.parse_args()
-    config = yaml.safe_load(args.config.read_text())
+    config = yaml.safe_load(args.config.read_text(encoding="utf-8"))
     source = args.source if args.source is not None else config["source"]
     if isinstance(source, str) and source.isdecimal():
         source = int(source)

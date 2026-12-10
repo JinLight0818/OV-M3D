@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,44 +8,52 @@ version = "0.1.0"
 description = "Open-vocabulary 3D spatial measurement desktop application with OpenVINO, OpenCV and PySide6."
 readme = "README.md"
 requires-python = ">=3.12"
-license = {text = "AGPL-3.0-only"}
+license = "AGPL-3.0-only"
+license-files = ["LICENSE*"]
 authors = [{name = "OV-M3D contributors"}]
 keywords = ["computer-vision", "depth", "openvino", "3d-measurement", "desktop"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Desktop Environment",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: GNU Affero General Public License v3",
     "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3.12",
     "Topic :: Scientific/Engineering :: Image Processing",
 ]
 dependencies = [
-    "torch==2.8.0",
-    "torchvision==0.23.0",
-    "ultralytics==8.3.228",
-    "clip @ git+https://github.com/ultralytics/CLIP.git",
-    "lap>=0.5.12,<1",
-    "transformers>=4.48,<5",
-    "onnx>=1.16,<1.20",
-    "onnxruntime>=1.20,<2",
     "openvino==2026.1.0",
-    "numpy>=1.26,<2.3",
+    "numpy>=1.26,<2.5",
     "opencv-python-headless>=4.9,<5",
     "Pillow>=10,<13",
     "PyYAML>=6,<7",
     "pyserial>=3.5,<4",
-    "matplotlib>=3.8,<4",
 ]
 
 [project.optional-dependencies]
 desktop = ["PySide6-Essentials>=6.6,<7"]
-dev = ["pytest>=8.0"]
+onnx = ["onnxruntime>=1.20,<2"]
+export = [
+    "torch==2.8.0",
+    "torchvision==0.23.0",
+    "ultralytics==8.3.228",
+    "clip @ git+https://github.com/ultralytics/CLIP.git@7ffa84b3bfa40c42ecc1c77147a855e69cb2dd40",
+    "transformers>=4.48,<5",
+    "onnx>=1.16,<1.20",
+    "onnxruntime>=1.20,<2",
+]
+dev = [
+    "build>=1.2",
+    "matplotlib>=3.8,<4",
+    "pyinstaller>=6.0",
+    "pytest>=8,<10",
+    "pytest-qt>=4.4,<5",
+    "ruff>=0.11,<1",
+]
 packaging = ["pyinstaller>=6.0"]
 
 [project.scripts]
-ov-m3d-desktop = "src.ui.main_window:main"
+ov-m3d-desktop = "src.ui.desktop:main"
 
 [project.urls]
 Homepage = "https://github.com/JinLight0818/OV-M3D"
@@ -57,6 +65,9 @@ include-package-data = true
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["src*"]
+
+[tool.setuptools.package-data]
+"src.viz" = ["fonts/*.ttf", "fonts/LICENSE*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

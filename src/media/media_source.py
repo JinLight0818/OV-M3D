@@ -1,13 +1,17 @@
-"""Локал зураг, видео болон USB камерын нэгдсэн эх сурвалж."""
+"""Зураг, видео, USB болон сүлжээний камерын нэгдсэн эх сурвалж."""
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass
 from math import isfinite, radians, tan
 from pathlib import Path
+from random import uniform
 import sys
+import threading
 import time
 from typing import ClassVar
+from urllib.parse import urlsplit, urlunsplit
+from zlib import crc32
 
 import cv2
 import numpy as np
@@ -415,6 +419,31 @@ class VideoSource(MediaSource):
 
 
 STREAM_SCHEMES = ("http://", "https://", "rtsp://", "rtsps://")
+STREAM_OPEN_TIMEOUT_MS = 5000
+STREAM_READ_TIMEOUT_MS = 2500
+STREAM_RECONNECT_DELAYS = (0.5, 1.0, 2.0, 4.0, 8.0, 10.0)
+STREAM_FREEZE_SECONDS = 2.0
+
+
+def _split_stream_url(url: str):
+    try:
+        parts = urlsplit(url)
+        if (url.lower().startswith(STREAM_SCHEMES) and parts.hostname
+                and (parts.port is None or parts.port > 0)
+                and not any(char.isspace() or ord(char) < 32 for char in url)):
+            return parts
+    except ValueError:
+        pass
+    raise MediaError("Сүлжээний камерын URL нь http(s) эсвэл rtsp(s) хаяг байна.")
+
+
+def redact_stream_url(url: str) -> str:
+    """Хадгалах URL-ээс нэвтрэх мэдээлэл, query болон fragment-ийг хасна."""
+    try:
+        parts = _split_stream_url(url)
+    except MediaError:
+        return ""
+    return urlunsplit((parts.scheme, parts.netloc.rsplit("@", 1)[-1], parts.path, "", ""))
 
 
 class CameraSource(MediaSource):
@@ -429,9 +458,7 @@ class CameraSource(MediaSource):
                  hfov_deg: float = DEFAULT_HFOV_DEG):
         if isinstance(index, str):
             stream_url = index.strip()
-            if not stream_url.lower().startswith(STREAM_SCHEMES):
-                raise MediaError(
-                    "Stream URL нь http://, https://, rtsp:// эсвэл rtsps:// байна.")
+            _split_stream_url(stream_url)
             self.is_stream = True
             self.index = stream_url
             if apply_undistort is None:
@@ -459,44 +486,118 @@ class CameraSource(MediaSource):
         self.height = int(height) if height is not None else None
         self._capture = None
         self._started_at = 0.0
+        self._stream_condition = threading.Condition()
+        self._stream_stop = threading.Event()
+        self._stream_thread = None
+        self._stream_frame = None
+        self._stream_state = None
 
-    @staticmethod
-    def _set_stream_timeouts(capture):
-        for name, value in (("CAP_PROP_OPEN_TIMEOUT_MSEC", 5000),
-                            ("CAP_PROP_READ_TIMEOUT_MSEC", 5000)):
-            prop = getattr(cv2, name, None)
-            if prop is not None:
-                try:
-                    capture.set(prop, value)
-                except Exception:
-                    pass
+    @property
+    def stream_state(self) -> str | None:
+        with self._stream_condition:
+            return self._stream_state
 
-    def _open_stream(self):
-        capture = cv2.VideoCapture()
-        self._set_stream_timeouts(capture)
-        try:
-            opened = bool(capture.open(self.index, cv2.CAP_FFMPEG))
-        except Exception:
-            opened = False
-        if not opened or not capture.isOpened():
-            capture.release()
-            raise MediaError(f"Сүлжээний камерт холбогдсонгүй: {self.index}")
-        return capture
+    def _stream_loop(self):
+        """FFmpeg-ийн бүх дуудлагыг нэг thread дээр хийж, шинэ кадрыг дарж бичнэ."""
+        capture = None
+        seq = -1
+        retry = 0
+        frozen_fingerprint = None
+        params = [
+            cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, STREAM_OPEN_TIMEOUT_MS,
+            cv2.CAP_PROP_READ_TIMEOUT_MSEC, STREAM_READ_TIMEOUT_MS,
+        ]
+        while not self._stream_stop.is_set():
+            reason = "reconnecting"
+            try:
+                capture = cv2.VideoCapture(self.index, cv2.CAP_FFMPEG, params)
+                if capture.isOpened():
+                    fps = capture.get(cv2.CAP_PROP_FPS)
+                    connected_at = last_received = last_changed = time.monotonic()
+                    failures = 0
+                    fingerprint = frozen_fingerprint
+                    while not self._stream_stop.is_set():
+                        ok, frame = capture.read()
+                        now = time.monotonic()
+                        if self._stream_stop.is_set():
+                            break
+                        if not ok or frame is None or frame.ndim != 3 or frame.shape[2] != 3:
+                            failures += 1
+                            if failures >= 3 or now - last_received >= STREAM_READ_TIMEOUT_MS / 1000:
+                                break
+                            self._stream_stop.wait(0.05)
+                            continue
+                        last_received = now
+                        failures = 0
+                        frame = np.ascontiguousarray(frame)
+                        signature = (frame.shape, crc32(frame))
+                        if signature != fingerprint:
+                            fingerprint, last_changed = signature, now
+                            frozen_fingerprint = None
+                            if now - connected_at >= STREAM_FREEZE_SECONDS:
+                                retry = 0
+                        elif now - last_changed >= STREAM_FREEZE_SECONDS:
+                            reason = "frozen"
+                            frozen_fingerprint = fingerprint
+                            break
+                        if frozen_fingerprint is None:
+                            seq += 1
+                            with self._stream_condition:
+                                self._stream_frame = (frame, seq, now - self._started_at)
+                                self._stream_state = "live"
+                                self.fps = float(fps) if isfinite(fps) and fps > 0 else None
+                                self._stream_condition.notify_all()
+            except (cv2.error, OSError):
+                # Backend exceptions can contain the URL and its credentials.
+                pass
+            finally:
+                if capture is not None:
+                    capture.release()
+                    capture = None
+            if self._stream_stop.is_set():
+                break
+            with self._stream_condition:
+                self._stream_state = reason
+                self._stream_condition.notify_all()
+            delay = STREAM_RECONNECT_DELAYS[retry]
+            retry = min(retry + 1, len(STREAM_RECONNECT_DELAYS) - 1)
+            self._stream_stop.wait(min(STREAM_RECONNECT_DELAYS[-1], uniform(0.9, 1.1) * delay))
+
+    def _read_stream(self) -> Frame | None:
+        with self._stream_condition:
+            self._stream_condition.wait_for(
+                lambda: self._stream_frame is not None or self._stream_stop.is_set(),
+                timeout=0.1,
+            )
+            data = self._stream_frame
+            self._stream_frame = None
+        if data is None:
+            return None
+        frame, self._current_index, timestamp = data
+        resized = self._map_shape is not None and self._map_shape != frame.shape[:2]
+        return self._prepare(frame, self._current_index, timestamp,
+                             self._consume_discontinuity() or resized)
 
     def open(self):
         if self._opened:
             self.release()
         if self.is_stream:
-            capture = self._open_stream()
-        else:
-            backend = cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY
-            capture = cv2.VideoCapture(self.index, backend)
-            if not capture.isOpened() and backend != cv2.CAP_ANY:
-                capture.release()
-                capture = cv2.VideoCapture(self.index)
-            if not capture.isOpened():
-                capture.release()
-                raise MediaError(f"Камерыг нээж чадсангүй. index={self.index}")
+            self.fps = None
+            self._stream_stop.clear()
+            self._stream_state = "connecting"
+            self._start_frames()
+            self._stream_thread = threading.Thread(target=self._stream_loop,
+                                                   name="ov-m3d-stream-reader")
+            self._stream_thread.start()
+            return
+        backend = cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY
+        capture = cv2.VideoCapture(self.index, backend)
+        if not capture.isOpened() and backend != cv2.CAP_ANY:
+            capture.release()
+            capture = cv2.VideoCapture(self.index)
+        if not capture.isOpened():
+            capture.release()
+            raise MediaError(f"Камерыг нээж чадсангүй. index={self.index}")
         if self.width is not None:
             capture.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
         if self.height is not None:
@@ -504,8 +605,11 @@ class CameraSource(MediaSource):
         capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         fps = capture.get(cv2.CAP_PROP_FPS)
         self.fps = float(fps) if isfinite(fps) and fps > 0 else None
-        self.frame_count = None
         self._capture = capture
+        self._start_frames()
+
+    def _start_frames(self):
+        self.frame_count = None
         self._started_at = time.monotonic()
         self._current_index = -1
         self._opened = True
@@ -514,15 +618,13 @@ class CameraSource(MediaSource):
 
     def read(self) -> Frame | None:
         self._require_open()
+        if self.is_stream:
+            return self._read_stream()
         try:
             ok, frame = self._capture.read()
-        except Exception as exc:
-            if self.is_stream:
-                raise MediaError(f"Сүлжээний урсгал тасарлаа: {self.index}") from exc
+        except Exception:
             return None
         if not ok:
-            if self.is_stream:
-                raise MediaError(f"Сүлжээний урсгал хаагдлаа: {self.index}")
             return None
         self._current_index += 1
         return self._prepare(frame, self._current_index,
@@ -546,6 +648,15 @@ class CameraSource(MediaSource):
             self._invalidate_intrinsics()
 
     def release(self):
+        if self._stream_thread is not None:
+            self._stream_stop.set()
+            with self._stream_condition:
+                self._stream_condition.notify_all()
+            self._stream_thread.join()
+            self._stream_thread = None
+            with self._stream_condition:
+                self._stream_frame = None
+                self._stream_state = None
         if self._capture is not None:
             self._capture.release()
             self._capture = None

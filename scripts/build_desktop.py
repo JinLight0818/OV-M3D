@@ -1,6 +1,8 @@
-"""PyInstaller one-dir desktop build; fixed-vocab default, optional torch."""
+"""PyInstaller one-dir desktop build with fixed vocabulary by default."""
 
 import argparse
+from importlib.metadata import packages_distributions
+from importlib.util import find_spec
 import os
 from pathlib import Path
 import shlex
@@ -9,25 +11,29 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-ENTRY = ROOT / "src" / "ui" / "main_window.py"
+ENTRY = ROOT / "src" / "ui" / "desktop.py"
+FIXED_VOCAB_EXCLUDES = (
+    "torch", "torchvision", "torchaudio", "ultralytics", "transformers", "clip", "onnx", "matplotlib",
+)
 
 
 def build_command(name, out_dir, work_dir, full):
     command = [
         sys.executable, "-m", "PyInstaller",
-        "--noconfirm", "--clean", "--onedir", "--windowed",
+        "--noconfirm", "--clean", "--onedir", "--console",
         "--name", name,
         "--distpath", str(out_dir),
         "--workpath", str(work_dir),
         "--specpath", str(work_dir),
         "--paths", str(ROOT),
-        "--add-data", f"{ROOT / 'config'}{os.pathsep}config",
-        "--add-data", f"{ROOT / 'assets' / 'docs'}{os.pathsep}assets/docs",
-        "--collect-all", "openvino",
-        "--collect-all", "ultralytics",
+        "--additional-hooks-dir", str(ROOT / "hooks"),
+        "--add-data", f"{ROOT / 'src' / 'viz' / 'fonts'}{os.pathsep}src/viz/fonts",
+        "--copy-metadata", "opencv-python-headless",
     ]
-    if not full:
-        for module in ("torch", "torchvision", "torchaudio"):
+    if full:
+        command.extend(["--collect-all", "ultralytics"])
+    else:
+        for module in FIXED_VOCAB_EXCLUDES:
             command.extend(["--exclude-module", module])
     command.append(str(ENTRY))
     return command
@@ -78,12 +84,16 @@ def main(argv=None):
     if not ENTRY.is_file():
         print(f"Entry point олдсонгүй: {ENTRY}", file=sys.stderr)
         return 1
-    try:
-        completed = subprocess.run(command, cwd=ROOT, check=False)
-    except FileNotFoundError:
+    if find_spec("PyInstaller") is None:
         print("PyInstaller олдсонгүй. `pip install -e \".[packaging]\"` ажиллуулна уу.",
               file=sys.stderr)
         return 1
+    opencv_packages = packages_distributions().get("cv2", [])
+    if opencv_packages != ["opencv-python-headless"]:
+        print(f"Багцлах орчинд зөвхөн opencv-python-headless суулгаарай. Олдсон сан: {opencv_packages}",
+              file=sys.stderr)
+        return 1
+    completed = subprocess.run(command, cwd=ROOT, check=False)
     if completed.returncode != 0:
         print(f"PyInstaller exit {completed.returncode}", file=sys.stderr)
         return completed.returncode
@@ -92,6 +102,9 @@ def main(argv=None):
     print(f"Build: {exe_dir}")
     if not binary.is_file():
         print(f"WARNING: executable олдсонгүй: {binary}", file=sys.stderr)
+        return 1
+    if not args.full and (exe_dir / "_internal" / "torch").exists():
+        print("Тогтмол ангиллын багцад torch сан оржээ.", file=sys.stderr)
         return 1
     if args.self_test:
         env = dict(os.environ)

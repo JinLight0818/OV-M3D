@@ -6,6 +6,15 @@ import numpy as np
 from .runtime import Runtime
 
 
+def relative_focal_scale(config, fx, width):
+    """Ижил өргөнд шилжүүлсэн камер ба жишиг фокусын харьцаа."""
+    train_focal = config.get("train_focal_px")
+    if train_focal is None:
+        return 1.0
+    return float(fx) * float(config.get("focal_reference_width", 640)) / (
+        width * float(train_focal))
+
+
 def input_size(config):
     height = int(config.get("input_height", 392))
     width = int(config.get("input_width", 518))
@@ -50,8 +59,10 @@ class DepthEstimator:
         else:
             raise ValueError("Гүний горим openvino, onnx эсвэл pytorch байна.")
         self.previous = None
+        self.raw_depth = None
         self.last_frame_index = None
         self.last_fx = None
+        self._focal_config = config.copy()
         self.mean = np.array([0.485, 0.456, 0.406], np.float32)
         self.std = np.array([0.229, 0.224, 0.225], np.float32)
 
@@ -62,15 +73,27 @@ class DepthEstimator:
     def reset(self):
         """Эх сурвалж солигдоход өмнөх гүнийг дахин ашиглахгүй."""
         self.previous = None
+        self.raw_depth = None
         self.last_frame_index = None
         self.last_fx = None
 
     def estimate(self, frame, frame_index, fx):
         """Завсрын кадрт өмнөх гүнийг өгнө. Буцаасан массивыг өөрчлөхгүй хэрэглэнэ."""
+        depth = self.estimate_raw(frame, frame_index)
+        if self.previous is None or self.last_fx != fx:
+            factor = relative_focal_scale(self._focal_config, fx, depth.shape[1])
+            scaled = depth * (factor * self.depth_scale)
+            scaled[~np.isfinite(scaled) | (scaled <= 0)] = np.nan
+            self.previous = scaled
+            self.last_fx = fx
+        return self.previous
+
+    def estimate_raw(self, frame, frame_index):
+        """Камерын фокус болон масштабыг ашиглаагүй гүний зураглал."""
         height, width = frame.shape[:2]
-        if self.previous is not None and self.previous.shape == (height, width) and self.last_fx == fx:
+        if self.raw_depth is not None and self.raw_depth.shape == (height, width):
             if 0 <= frame_index - self.last_frame_index < self.every:
-                return self.previous
+                return self.raw_depth
 
         scale = min(self.width / width, self.height / height)
         rw, rh = max(1, round(scale * width)), max(1, round(scale * height))
@@ -91,13 +114,8 @@ class DepthEstimator:
         if depth.shape != (self.height, self.width):
             raise ValueError("Гүний зураглалын хэлбэр загварын оролттой таарахгүй байна.")
         depth = cv2.resize(depth[top:top + rh, left:left + rw], (width, height), interpolation=cv2.INTER_LINEAR)
-        if self.train_focal is not None:
-            # Камер ба жишиг фокусыг ижил өргөнтэй дүрсний пикселд шилжүүлнэ.
-            depth *= fx * self.reference_width / (width * self.train_focal)
-        if self.depth_scale != 1.0:
-            depth *= self.depth_scale
         depth[~np.isfinite(depth) | (depth <= 0)] = np.nan
-        self.previous = depth
+        self.raw_depth = depth
+        self.previous = None
         self.last_frame_index = frame_index
-        self.last_fx = fx
         return depth

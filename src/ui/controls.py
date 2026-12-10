@@ -52,6 +52,8 @@ class ControlsPanel(QWidget):
     depth_device_changed = Signal(str)
     depth_model_applied = Signal(str)
     depth_scale_changed = Signal(float)
+    distance_calibration_requested = Signal()
+    hfov_applied = Signal(float)
     depth_range_changed = Signal(float, float)
     intrinsics_applied = Signal(float, float, float, float)
     intrinsics_auto_requested = Signal()
@@ -201,8 +203,11 @@ class ControlsPanel(QWidget):
         form.addRow("Depth model", path_row)
         self.depth_apply_button = QPushButton("Загвар солих")
         form.addRow("", self.depth_apply_button)
-        self.depth_scale_spin = _spin(0.1, 10.0, 1.0, 0.05)
-        form.addRow("Depth scale", self.depth_scale_spin)
+        self.depth_scale_spin = _spin(0.1, 10.0, 1.0, 0.05, decimals=4)
+        form.addRow("Гүний масштаб", self.depth_scale_spin)
+        self.distance_calibration_button = QPushButton("Мэдэгдэж буй зайгаар калибрлах…")
+        self.distance_calibration_button.setEnabled(False)
+        form.addRow(self.distance_calibration_button)
         self.depth_min_spin = _spin(0.05, 20.0, 0.3, 0.1, suffix=" м")
         self.depth_max_spin = _spin(0.1, 20.0, 4.0, 0.1, suffix=" м")
         range_row = QHBoxLayout()
@@ -215,6 +220,7 @@ class ControlsPanel(QWidget):
         self.depth_apply_button.clicked.connect(
             lambda: self.depth_model_applied.emit(self.depth_path_edit.text().strip()))
         self.depth_scale_spin.valueChanged.connect(self.depth_scale_changed.emit)
+        self.distance_calibration_button.clicked.connect(self.distance_calibration_requested.emit)
         self.depth_min_spin.valueChanged.connect(self._emit_depth_range)
         self.depth_max_spin.valueChanged.connect(self._emit_depth_range)
         return group
@@ -232,6 +238,14 @@ class ControlsPanel(QWidget):
         form.addRow("cy", self.cy_spin)
         self.intrinsics_size_label = QLabel("—")
         form.addRow("Хэмжээ", self.intrinsics_size_label)
+        hfov_row = QHBoxLayout()
+        self.hfov_spin = _spin(1.0, 179.0, 60.0, 1.0, suffix="°")
+        self.hfov_apply_button = QPushButton("Тохируулах")
+        hfov_row.addWidget(self.hfov_spin)
+        hfov_row.addWidget(self.hfov_apply_button)
+        form.addRow("Хэвтээ харах өнцөг", hfov_row)
+        self.hfov_apply_button.clicked.connect(
+            lambda: self.hfov_applied.emit(self.hfov_spin.value()))
         row = QHBoxLayout()
         self.intrinsics_apply_button = QPushButton("Хэрэглэх")
         self.intrinsics_auto_button = QPushButton("Auto")
@@ -368,6 +382,9 @@ class ControlsPanel(QWidget):
             self.object_selected.emit(int(item.data(Qt.UserRole)))
 
     # ---- updates --------------------------------------------------------
+    def set_stream_status(self, status):
+        self.source_label.setText(f"IP camera stream · {status}")
+
     def set_source(self, kind, fps=None, frame_count=None, stream=False):
         self._source_kind = kind
         self.undistort_checkbox.setEnabled(True)
@@ -518,13 +535,19 @@ class ControlsPanel(QWidget):
             self._selected_track_id = None
         self.objects_table.blockSignals(False)
 
+    def set_active_depth_device(self, device):
+        self.device_label.setText(f"Гүний төхөөрөмж: {device}")
+
     def set_performance(self, detector_ms, depth_ms, fps, device, frame_index,
-                        depth_index, dropped=0):
-        self.device_label.setText(f"Depth: {device}")
+                        depth_index, dropped=0, measurement_index=None):
+        self.set_active_depth_device(device)
         age = "—" if depth_index is None else max(0, int(frame_index) - int(depth_index))
+        measurement_age = ("—" if measurement_index is None else
+                           max(0, int(frame_index) - int(measurement_index)))
         self.metric_label.setText(
             f"Detector {detector_ms:.1f} ms · Depth {depth_ms:.1f} ms · "
-            f"{fps:.1f} fps · frame {frame_index} · depth +{age} · drop {dropped}")
+            f"{fps:.1f} fps · кадр {frame_index} · гүн +{age} · "
+            f"хэмжилт +{measurement_age} · drop {dropped}")
 
     def set_output_dir(self, path):
         self.output_dir_label.setText(str(path))

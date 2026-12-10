@@ -506,3 +506,36 @@ def test_all_idle_workers_stop_under_one_second():
         assert depth.stop() is True
         assert writer.stop() is True
         assert time.monotonic() - started < 1.0
+
+
+def test_gui_stream_delivery_coalesces_frames_and_preserves_discontinuity():
+    class StreamSource(FakeSource):
+        is_stream = True
+        stream_state = "live"
+
+        def read(self):
+            frame = super().read()
+            if frame is None:
+                time.sleep(0.01)
+            return frame
+
+    source = StreamSource("camera", frames=10)
+    capture = CaptureWorker(source, Generation())
+    capture.coalesce_stream_frames = True
+    pending = []
+    eof = []
+    capture.stream_frame_available.connect(lambda: pending.append(True),
+                                           Qt.ConnectionType.DirectConnection)
+    capture.source_eof.connect(lambda: eof.append(True), Qt.ConnectionType.DirectConnection)
+    consumed = []
+    capture.add_consumer(consumed.append)
+    capture.start()
+    try:
+        assert wait_until(lambda: len(consumed) == 10)
+        assert pending == [True]
+        assert not eof
+        job = capture.take_latest_stream_frame()
+        assert job.frame.index == 9 and job.frame.discontinuity
+        assert capture.take_latest_stream_frame() is None
+    finally:
+        assert capture.stop(None)

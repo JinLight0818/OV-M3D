@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import shutil
+import sys
 
 import yaml
 
@@ -40,6 +41,7 @@ def export_detector(config):
 
 def export_depth(config):
     import torch
+    import openvino as ov
 
     class MetricOutput(torch.nn.Module):
         def __init__(self):
@@ -58,7 +60,8 @@ def export_depth(config):
             MetricOutput().eval(), example, str(onnx_path), opset_version=17,
             dynamo=False, input_names=["pixel_values"], output_names=["depth_m"],
         )
-    convert_ir(onnx_path, ir_path)
+    model = ov.Core().read_model(str(onnx_path))
+    ov.save_model(model, str(ir_path), compress_to_fp16=True)
 
 
 def main():
@@ -66,13 +69,15 @@ def main():
     parser.add_argument("--config", default="config/default_config.yaml", help="Тохиргооны зам")
     parser.add_argument("--only", choices=["detector", "depth"], help="Зөвхөн сонгосон загварыг хөрвүүлнэ")
     args = parser.parse_args()
+    if sys.version_info >= (3, 14):
+        parser.exit(1, "Загвар хөрвүүлэх [export] орчинд Python 3.12 эсвэл 3.13 ашиглана уу.\n")
     config = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
     for key, exporter in (("detector", export_detector), ("depth", export_depth)):
         if args.only is None or key == args.only:
             try:
                 exporter(config[key])
             except ModuleNotFoundError as exc:
-                parser.exit(1, f"{exc.name} сан олдсонгүй. scripts/setup_ubuntu.sh ажиллуулаад төслийн орчныг идэвхжүүлнэ үү.\n")
+                parser.exit(1, f"{exc.name} сан олдсонгүй. Тусдаа Python 3.12 орчинд `pip install -e '.[export]'` ажиллуулна уу.\n")
             print(f"Загварыг хөрвүүлж хадгаллаа. {config[key]['ir_path']}")
 
 

@@ -3,6 +3,8 @@
 import ast
 from math import radians, tan
 from pathlib import Path
+from threading import get_ident
+import time
 
 import cv2
 import numpy as np
@@ -19,6 +21,7 @@ from src.media.media_source import (
     VideoSource,
     open_media_source,
     read_image,
+    redact_stream_url,
     resolve_intrinsics,
 )
 
@@ -231,79 +234,152 @@ def test_camera_contract_without_hardware():
 
 
 class FakeStreamCapture:
-    def __init__(self, opened=True, read_ok=True):
+    def __init__(self, opened=True, values=(80,), repeat=True):
         self.opened = opened
-        self.read_ok = read_ok
-        self.sets = []
-        self.backend = None
-        self.url = None
+        self.values = iter(values)
+        self.repeat = repeat
+        self.last_value = None
         self.released = False
+        self.args = None
+        self.reads = 0
+        self.thread_ids = set()
 
-    def set(self, prop, value):
-        self.sets.append((prop, value))
+    def open_with_params(self, *args):
+        self.thread_ids.add(get_ident())
+        self.args = args
+        return self
 
     def isOpened(self):
-        return self.opened
-
-    def open(self, url, backend):
-        self.url, self.backend = url, backend
+        self.thread_ids.add(get_ident())
         return self.opened
 
     def get(self, prop):
+        self.thread_ids.add(get_ident())
         return 30.0 if prop == cv2.CAP_PROP_FPS else 0.0
 
     def read(self):
-        return self.read_ok, np.full((48, 64, 3), 80, np.uint8)
+        self.thread_ids.add(get_ident())
+        time.sleep(0.003)
+        self.reads += 1
+        value = next(self.values, self.last_value if self.repeat else None)
+        self.last_value = value
+        if value is None:
+            return False, None
+        return True, np.full((48, 64, 3), value, np.uint8)
 
     def release(self):
+        self.thread_ids.add(get_ident())
         self.released = True
 
 
+def wait_until(predicate, timeout=2.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if result := predicate():
+            return result
+        time.sleep(0.002)
+    return None
+
+
 def test_stream_url_uses_ffmpeg_timeout_and_fallback_intrinsics(monkeypatch):
-    fake = FakeStreamCapture()
-    monkeypatch.setattr(media_source.cv2, "VideoCapture", lambda *args, **kwargs: fake)
-    source = CameraSource("http://192.168.1.20:8080/video")
+    fake = FakeStreamCapture(values=range(100))
+    monkeypatch.setattr(media_source.cv2, "VideoCapture", fake.open_with_params)
+    url = "http://192.168.1.20:8080/video"
+    source = CameraSource(url)
     assert source.is_stream is True
     assert source.apply_undistort is False
     assert source.apply_calibration is False
     source.open()
-    assert fake.backend == media_source.cv2.CAP_FFMPEG
-    if hasattr(media_source.cv2, "CAP_PROP_OPEN_TIMEOUT_MSEC"):
-        assert (media_source.cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 5000) in fake.sets
-    frame = source.read()
-    assert frame is not None
-    assert source.intrinsics.origin == "fallback"
-    assert source.intrinsics.width == 64 and source.intrinsics.height == 48
-    assert source.intrinsics.cx == pytest.approx(32)
-    assert source.intrinsics.cy == pytest.approx(24)
-    assert source.intrinsics.fx == pytest.approx(source.intrinsics.fy)
-    source.release()
+    try:
+        assert wait_until(lambda: fake.reads >= 15)
+        assert fake.args == (url, cv2.CAP_FFMPEG, [
+            cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, media_source.STREAM_OPEN_TIMEOUT_MS,
+            cv2.CAP_PROP_READ_TIMEOUT_MSEC, media_source.STREAM_READ_TIMEOUT_MS,
+        ])
+        frame = source.read()
+        assert frame.index >= 10
+        assert frame.discontinuity
+        assert source.intrinsics.origin == "fallback"
+        assert source.intrinsics.width == 64 and source.intrinsics.height == 48
+        assert source.intrinsics.cx == pytest.approx(32)
+        assert source.intrinsics.cy == pytest.approx(24)
+        assert source.intrinsics.fx == pytest.approx(source.intrinsics.fy)
+    finally:
+        source.release()
     assert fake.released is True
+    assert len(fake.thread_ids) == 1
+    assert get_ident() not in fake.thread_ids
 
 
-def test_stream_open_and_read_failures_are_media_errors(monkeypatch):
+def test_stream_retries_open_and_read_failures_without_resetting_tracker(monkeypatch):
     failed = FakeStreamCapture(opened=False)
-    monkeypatch.setattr(media_source.cv2, "VideoCapture", lambda *args, **kwargs: failed)
-    with pytest.raises(MediaError):
-        CameraSource("rtsp://192.168.1.30/live").open()
-
-    broken = FakeStreamCapture(read_ok=False)
-    monkeypatch.setattr(media_source.cv2, "VideoCapture", lambda *args, **kwargs: broken)
+    broken = FakeStreamCapture(values=(11,), repeat=False)
+    recovered = FakeStreamCapture(values=(22,))
+    captures = iter((failed, broken, recovered))
+    monkeypatch.setattr(media_source.cv2, "VideoCapture",
+                        lambda *args: next(captures).open_with_params(*args))
+    monkeypatch.setattr(media_source, "STREAM_RECONNECT_DELAYS", (0.08,))
     source = CameraSource("rtsp://192.168.1.30/live")
     source.open()
-    with pytest.raises(MediaError):
-        source.read()
+    try:
+        first = wait_until(source.read)
+        assert first.bgr[0, 0, 0] == 11 and first.discontinuity
+        assert wait_until(lambda: source.stream_state == "reconnecting")
+        later = wait_until(source.read)
+        assert later.bgr[0, 0, 0] == 22
+        assert later.index > first.index
+        assert later.timestamp_s > first.timestamp_s
+        assert not later.discontinuity
+        assert source.stream_state == "live"
+    finally:
+        source.release()
+    assert failed.released and broken.released and recovered.released
+    assert failed.thread_ids == broken.thread_ids == recovered.thread_ids
+
+
+def test_stream_reconnects_after_repeated_identical_frames(monkeypatch):
+    frozen = FakeStreamCapture(values=(15,))
+    still_frozen = FakeStreamCapture(values=(15,))
+    recovered = FakeStreamCapture(values=range(40, 255))
+    captures = iter((frozen, still_frozen, recovered))
+    monkeypatch.setattr(media_source.cv2, "VideoCapture",
+                        lambda *args: next(captures).open_with_params(*args))
+    monkeypatch.setattr(media_source, "STREAM_FREEZE_SECONDS", 0.06)
+    monkeypatch.setattr(media_source, "STREAM_RECONNECT_DELAYS", (0.05,))
+    source = CameraSource("https://example.test/live.mjpg")
+    source.open()
+    try:
+        first = wait_until(source.read)
+        assert first.bgr[0, 0, 0] == 15
+        assert wait_until(lambda: source.stream_state == "frozen")
+        assert wait_until(lambda: still_frozen.released)
+        assert wait_until(lambda: recovered.reads > 0)
+        later = source.read()
+        assert later is not None and later.bgr[0, 0, 0] >= 40
+        assert not later.discontinuity
+    finally:
+        source.release()
+    assert frozen.released and still_frozen.released and recovered.released
 
 
 def test_invalid_stream_url_and_open_media_source(monkeypatch):
     with pytest.raises(MediaError):
         CameraSource("ftp://example.test/video")
+    with pytest.raises(MediaError):
+        CameraSource("rtsp://user:pass@:invalid/live")
     assert isinstance(open_media_source(2), CameraSource)
     fake = FakeStreamCapture()
     monkeypatch.setattr(media_source.cv2, "VideoCapture", lambda *args, **kwargs: fake)
     source = open_media_source("https://example.test/live.mjpg")
     assert isinstance(source, CameraSource)
     assert source.is_stream is True
+
+
+def test_redact_stream_url_removes_userinfo_query_and_fragment():
+    assert redact_stream_url("rtsp://user:p%40ss@[::1]:8554/live?key=secret#key") == (
+        "rtsp://[::1]:8554/live"
+    )
+    assert redact_stream_url("rtsp://[broken?secret") == ""
 
 
 def test_media_source_is_decoupled_from_models_and_geometry():

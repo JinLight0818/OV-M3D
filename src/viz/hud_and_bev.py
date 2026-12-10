@@ -1,6 +1,7 @@
 """HUD (хэмжилтийн дэлгэц), гүний зураг, BEV (дээрээс харсан дүрс) зурна."""
 
 from functools import lru_cache
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -9,7 +10,11 @@ from PIL import Image, ImageDraw, ImageFont
 
 @lru_cache(maxsize=4)
 def font(size):
-    return ImageFont.truetype("DejaVuSans.ttf", size)
+    path = Path(__file__).with_name("fonts") / "DejaVuSans.ttf"
+    try:
+        return ImageFont.truetype(str(path), size)
+    except OSError:
+        return ImageFont.load_default(size=size)
 
 
 def label(draw, position, value, color="white", size=14):

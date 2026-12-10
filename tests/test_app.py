@@ -1,6 +1,7 @@
 """Камергүйгээр үндсэн програмын горим солилт, дүрслэл ба агшин хадгалалтыг шалгана."""
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -13,7 +14,7 @@ from src.sensor.esp32_tof import Packet
 
 
 def test_live_toggle_and_snapshot(monkeypatch, tmp_path):
-    cfg = yaml.safe_load(open("config/default_config.yaml"))
+    cfg = yaml.safe_load(Path("config/default_config.yaml").read_text(encoding="utf-8"))
     cfg.update(snapshot_dir=str(tmp_path))
     cfg["fusion"].update(dx_m=0., dy_m=0.)
     frame = np.full((240, 320, 3), 45, np.uint8)
@@ -25,8 +26,10 @@ def test_live_toggle_and_snapshot(monkeypatch, tmp_path):
     monkeypatch.setattr(app.cv2, "getWindowProperty", lambda *args: 1)
     controls = iter("smsq")
     monkeypatch.setattr(app.cv2, "waitKey", lambda ms: ord(next(controls)))
-    detect = lambda img: [Detection(i, "cup", (100 + i*15, 100, 112 + i*15, 120), 0.9)
-                          for i in (1, 2)]
+    def detect(_img):
+        return [Detection(i, "cup", (100 + i*15, 100, 112 + i*15, 120), 0.9)
+                for i in (1, 2)]
+
     monkeypatch.setattr(app, "Detector", lambda c: SimpleNamespace(
         device="CPU", prompts=("cup",), detect=detect))
 
@@ -41,7 +44,8 @@ def test_live_toggle_and_snapshot(monkeypatch, tmp_path):
                              latest=lambda at: Packet("VL53L1X", 1, 2, (2000,), (0,), at))
     monkeypatch.setattr(app, "SerialReader", lambda **kwargs: sensor)
     app.run(cfg, 0)
-    records = {rec["mode"]: rec for rec in [json.loads(p.read_text()) for p in tmp_path.glob("*.json")]}
+    records = {rec["mode"]: rec for rec in
+               [json.loads(p.read_text(encoding="utf-8")) for p in tmp_path.glob("*.json")]}
     assert set(records) == {"mono", "fusion"}
     for mode, z in [("mono", 1), ("fusion", 2)]:
         record = records[mode]

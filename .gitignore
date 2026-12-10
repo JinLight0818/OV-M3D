@@ -3,6 +3,10 @@ __pycache__/
 .pytest_cache/
 venv/
 .venv/
+.venv-desktop/
+.venv-export/
+/build/
+/dist/
 *.pt
 *.pth
 *.onnx
@@ -39,3 +43,4 @@ xcuserdata/
 OVM3DApp/Resources/Models/*
 !OVM3DApp/Resources/Models/README.md
 .DS_Store
+

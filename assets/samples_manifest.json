@@ -57,7 +57,8 @@
       "height": 2464,
       "sha256": null,
       "intrinsics": null,
-      "notes": "Outdoor street/buildings; longer-range depth and scale."
+      "visualization_only": true,
+      "notes": "Outdoor street and buildings. Visualization only."
     },
     {
       "id": "outdoor_capetown_street",
@@ -76,7 +77,8 @@
       "height": 1280,
       "sha256": null,
       "intrinsics": null,
-      "notes": "Outdoor street; useful for perspective and long-range depth."
+      "visualization_only": true,
+      "notes": "Outdoor street. Visualization only."
     },
     {
       "id": "video_fair_walk",
@@ -96,7 +98,8 @@
       "duration_s": 7.723,
       "sha256": null,
       "intrinsics": null,
-      "notes": "7.7 s 1080p outdoor clip for real-time video inference."
+      "visualization_only": true,
+      "notes": "7.7 s 1080p outdoor clip for real-time visualization."
     },
     {
       "id": "benchmark_nyu_depth_v2",

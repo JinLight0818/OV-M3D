@@ -8,7 +8,7 @@ detector:
   backend: openvino
   device: CPU
   prompts: [cup, phone, laptop]
-  dynamic_fallback: true
+  dynamic_fallback: false
   weights: models/yolov8s-worldv2.pt
   ir_path: models/detector.xml
   onnx_path: models/detector.onnx
@@ -23,7 +23,7 @@ depth:
   input_height: 392
   input_width: 518
   depth_every_n_frames: 2
-  # Гүнийг нэмэлтээр засах коэффициент. Калибровк хийсэн бол 1.0.
+  # Камерын профайлын depth_scale байхгүй үед хэрэглэх коэффициент.
   depth_scale: 1.0
   # Ижил өргөнд дүйцүүлсэн жишиг фокусыг хэмжилтээр тогтоосны дараа оруулна.
   train_focal_px: null

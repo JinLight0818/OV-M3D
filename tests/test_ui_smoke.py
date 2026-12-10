@@ -1,6 +1,7 @@
 """Offscreen desktop smoke test: image, ruler, side-by-side, settings, close."""
 
 import os
+from threading import Event
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -9,13 +10,20 @@ import cv2
 import numpy as np
 from PySide6.QtCore import QPoint, QSettings, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QDialog, QDoubleSpinBox
 import pytest
 
 from src.media.media_source import CameraIntrinsics, Frame
 from src.ui import main_window as main_window_module
 from src.ui.main_window import MainWindow
-from src.ui.worker import DepthWorker, DetectorWorker, Generation
+from src.ui.worker import (
+    DepthResult,
+    DepthWorker,
+    DetectorResult,
+    DetectorWorker,
+    FrameJob,
+    Generation,
+)
 
 
 class StubDetector:
@@ -212,9 +220,13 @@ class FakeStreamSource:
         self.released = True
 
 
-def test_stream_url_ui_and_qsettings(tmp_path, app, monkeypatch):
-    url = "http://192.168.1.20:8080/video"
+@pytest.mark.parametrize(("url", "endpoint"), [
+    ("http://192.168.1.20:8080/video", "http://192.168.1.20:8080/video"),
+    ("rtsp://user:password@host:8554/live?token=secret", "rtsp://host:8554/live"),
+])
+def test_stream_url_ui_and_qsettings(tmp_path, app, monkeypatch, url, endpoint):
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    settings.setValue("stream/last_url", "rtsp://legacy:secret@host/previous")
     generation = Generation()
     detector = DetectorWorker({}, generation,
                               detector_factory=lambda config: StubDetector())
@@ -239,6 +251,8 @@ def test_stream_url_ui_and_qsettings(tmp_path, app, monkeypatch):
     window.show()
     app.processEvents()
     try:
+        assert window.controls.stream_url() == "rtsp://host/previous"
+        assert "legacy" not in (tmp_path / "settings.ini").read_text(encoding="utf-8")
         window.controls.stream_url_edit.setText("ftp://bad-stream")
         window.controls.connect_stream_button.click()
         app.processEvents()
@@ -250,7 +264,11 @@ def test_stream_url_ui_and_qsettings(tmp_path, app, monkeypatch):
         assert window.source_kind == "camera"
         assert window.is_stream is True
         assert window.intrinsics.origin == "fallback"
-        assert wait_until(app, lambda: settings.value("stream/last_url") == url)
+        assert wait_until(app, lambda: settings.value("stream/last_url") == endpoint)
+        assert window.source_ref == endpoint
+        assert "password" not in window.controls.status_label.text()
+        persisted = (tmp_path / "settings.ini").read_text(encoding="utf-8")
+        assert "password" not in persisted and "secret" not in persisted
         assert "IP camera" in window.controls.source_label.text()
     finally:
         window.shutdown()
@@ -267,8 +285,139 @@ def test_stream_url_ui_and_qsettings(tmp_path, app, monkeypatch):
                          depth_worker=depth2, generation=generation2,
                          settings=settings)
     try:
-        assert window2.controls.stream_url() == url
+        assert window2.controls.stream_url() == endpoint
     finally:
         window2.shutdown()
         window2.close()
         app.processEvents()
+
+
+def test_source_switch_waits_for_capture_release_without_blocking_gui(tmp_path, app, monkeypatch):
+    released = Event()
+    begin_release = Event()
+    first = FakeStreamSource("http://host/first")
+    second = FakeStreamSource("http://host/second")
+
+    def release_first():
+        begin_release.set()
+        released.wait(2)
+
+    monkeypatch.setattr(first, "release", release_first)
+    sources = {first.index: first, second.index: second}
+    monkeypatch.setattr(main_window_module, "CameraSource", lambda url, **kwargs: sources[url])
+    generation = Generation()
+    window = MainWindow(
+        config={}, calibration={},
+        detector_worker=DetectorWorker({}, generation, lambda config: StubDetector()),
+        depth_worker=DepthWorker({}, generation, lambda config: StubDepth()),
+        generation=generation,
+        settings=QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat),
+    )
+    try:
+        window.open_stream(first.index)
+        assert wait_until(app, lambda: window.current_frame is not None)
+        retiring = window.capture
+        window.open_stream(second.index)
+        assert wait_until(app, begin_release.is_set)
+        assert retiring.isRunning()
+        assert not window.capture.isRunning()
+        assert window.current_frame is None
+        released.set()
+        assert wait_until(app, lambda: window.current_frame is not None)
+        assert not window._retired_captures
+        assert window.source_ref == second.index
+    finally:
+        released.set()
+        window.shutdown()
+        window.close()
+        app.processEvents()
+
+
+def _camera_job(index, generation, width=80, height=48):
+    frame = Frame(np.full((height, width, 3), index, np.uint8), index, index / 30)
+    k = CameraIntrinsics(40.0, 40.0, width / 2, height / 2, width, height)
+    return FrameJob(frame, generation.current(), k, source_kind="camera")
+
+
+def test_known_distance_profile_and_frame_pairing(tmp_path, app, monkeypatch):
+    path = tmp_path / "calibration.ini"
+    settings = QSettings(str(path), QSettings.Format.IniFormat)
+    config = {"depth": {"train_focal_px": 40.0, "focal_reference_width": 80}}
+    generation = Generation()
+    window = MainWindow(config, calibration={}, generation=generation, settings=settings)
+    first = _camera_job(0, generation)
+    second = _camera_job(1, generation)
+    third = _camera_job(2, generation)
+    detection = SimpleNamespace(track_id=1, label="cup", box=(20, 10, 60, 38), confidence=0.9)
+    raw = np.full(first.frame.bgr.shape[:2], 2.0, np.float32)
+    try:
+        window.source_ref = "0"
+        window._on_frame(first)
+        window._on_depth(DepthResult(first, raw, 1.0, generation.current(), "CPU"))
+        window._on_frame(second)
+        window._on_detections(DetectorResult(second, (detection,), 1.0, generation.current()))
+        assert not window.objects
+        window._on_depth(DepthResult(second, raw, 1.0, generation.current(), "CPU"))
+        assert window.objects
+
+        window._on_frame(third)
+        window._on_detections(DetectorResult(third, (detection,), 1.0, generation.current()))
+        assert "хэмжилт +1" in window.controls.metric_label.text()
+        assert window._snapshot_record()["frame_index"] == 1
+
+        window.controls.hfov_spin.setValue(90.0)
+        window.controls.hfov_apply_button.click()
+        assert window.intrinsics.fx == pytest.approx(40.0)
+        assert window.objects[0]["xyz_m"][2] == pytest.approx(2.0)
+
+        def enter_distance(dialog):
+            dialog.findChild(QDoubleSpinBox).setValue(4.0)
+            return QDialog.DialogCode.Accepted
+
+        monkeypatch.setattr(QDialog, "exec", enter_distance)
+        window.controls.distance_calibration_button.click()
+        assert window.depth_scale == pytest.approx(2.0)
+        assert window.objects[0]["xyz_m"][2] == pytest.approx(4.0)
+        np.testing.assert_array_equal(raw, 2.0)
+    finally:
+        window.close()
+
+    reopened = MainWindow(config, calibration={}, generation=generation,
+                          settings=QSettings(str(path), QSettings.Format.IniFormat))
+    try:
+        reopened.source_ref = "0"
+        reopened._on_frame(first)
+        assert reopened.depth_scale == pytest.approx(2.0)
+        assert reopened.intrinsics.fx == pytest.approx(40.0)
+        reopened._on_frame(_camera_job(3, generation, width=160, height=96))
+        assert reopened.depth_scale == pytest.approx(1.0)
+        reopened.source_ref = "1"
+        reopened._on_frame(first)
+        assert reopened.depth_scale == pytest.approx(1.0)
+    finally:
+        reopened.close()
+
+
+def test_live_analysis_submits_the_same_latest_frame_to_both_workers(app):
+    class IndexedDetector(StubDetector):
+        def detect(self, frame, track=True):
+            self.calls.append(int(frame[0, 0, 0]))
+            return ()
+
+    generation = Generation()
+    stub_detector, stub_depth = IndexedDetector(), StubDepth()
+    detector = DetectorWorker({}, generation, detector_factory=lambda config: stub_detector)
+    depth = DepthWorker({}, generation, depth_factory=lambda config: stub_depth)
+    window = MainWindow({}, calibration={}, detector_worker=detector, depth_worker=depth,
+                        generation=generation)
+    detector.start()
+    depth.start()
+    try:
+        for index in range(8):
+            window._on_frame(_camera_job(index, generation))
+        assert wait_until(app, lambda: window.depth_frame_index == 7
+                          and window.detection_frame_index == 7)
+        assert stub_detector.calls == [0, 7]
+        assert [index for _, index, _ in stub_depth.calls] == [0, 7]
+    finally:
+        window.close()

@@ -3,11 +3,11 @@
 from dataclasses import dataclass
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import cv2
 import numpy as np
 
+from .bytetrack import ByteTrack
 from .runtime import Runtime
 
 
@@ -30,8 +30,6 @@ def vocabulary(words):
 
 class Detector:
     def __init__(self, config):
-        from ultralytics.trackers.byte_tracker import BYTETracker
-
         self.config = config
         self.backend = config["backend"]
         self.device = "CPU"
@@ -53,10 +51,7 @@ class Detector:
             self.fixed = vocabulary(json.loads(names_path.read_text(encoding="utf-8")))
         elif self.backend != "pytorch":
             raise ValueError("Танигчийн горим openvino, onnx эсвэл pytorch байна.")
-        self.tracker = BYTETracker(SimpleNamespace(
-            track_high_thresh=0.25, track_low_thresh=0.1, new_track_thresh=0.25,
-            track_buffer=30, match_thresh=0.8, fuse_score=True,
-        ))
+        self.tracker = ByteTrack()
         self.set_prompts(config["prompts"])
 
     @property
@@ -69,16 +64,24 @@ class Detector:
         return "CPU (PyTorch)"
 
     def set_prompts(self, words):
-        from ultralytics import YOLOWorld
-
         names = vocabulary(words)
         if names == self.prompts:
             return
         use_fixed = self.runtime is not None and set(names).issubset(self.fixed)
         if not use_fixed and names != self.dynamic_names:
             if self.runtime is not None and not self.config.get("dynamic_fallback", True):
-                raise ValueError("Энэ ангилал хөрвүүлсэн загварт байхгүй. dynamic_fallback тохиргоог идэвхжүүлнэ үү.")
+                raise ValueError(
+                    "Энэ ангилал хөрвүүлсэн загварт байхгүй. "
+                    "Тусдаа [export] орчинд detector загвараа дахин хөрвүүлнэ үү."
+                )
             if self.dynamic is None:
+                try:
+                    from ultralytics import YOLOWorld
+                except ModuleNotFoundError as exc:
+                    raise RuntimeError(
+                        "Шинэ ангилалд зориулж OpenVINO загвараа тусдаа [export] орчинд дахин хөрвүүлнэ үү. "
+                        "PyTorch горимд [export] хамаарал шаардлагатай."
+                    ) from exc
                 self.dynamic = YOLOWorld(str(self.config["weights"]))
                 self.dynamic.model.eval().to("cpu")
             self.dynamic.set_classes(list(names))
@@ -95,8 +98,6 @@ class Detector:
 
     def detect(self, frame, track=True):
         """Илрүүлсэн хүрээг буцаана. Дан зурагт ``track=False`` ашиглана."""
-        from ultralytics.engine.results import Boxes
-
         height, width = frame.shape[:2]
         scale = min(self.size / width, self.size / height)
         rw, rh = max(1, round(width * scale)), max(1, round(height * scale))
@@ -119,7 +120,7 @@ class Detector:
         scores = rows[:, 4:][:, self.active_indices]
         labels = np.argmax(scores, axis=1)
         conf = scores[np.arange(len(labels)), labels]
-        mask = conf >= self.confidence
+        mask = np.isfinite(conf) & (conf >= self.confidence)
         xywh = rows[mask, :4].copy()
         conf, labels = conf[mask], labels[mask]
         xywh[:, :2] -= xywh[:, 2:] / 2
@@ -141,7 +142,7 @@ class Detector:
                           tuple(map(float, row[:4])), float(row[4]))
                 for index, row in enumerate(det)
             ]
-        tracks = self.tracker.update(Boxes(det, (height, width)), frame)
+        tracks = self.tracker.update(det)
         return [
             Detection(int(row[4]), self.prompts[int(row[6])], tuple(map(float, row[:4])), float(row[5]))
             for row in tracks

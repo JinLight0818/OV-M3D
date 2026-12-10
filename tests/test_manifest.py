@@ -1,7 +1,6 @@
 """Manifest, downloader, range/HTML validation, demo generator тестүүд."""
 
 import json
-from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 
@@ -57,7 +56,10 @@ class Handler(BaseHTTPRequestHandler):
 
 @pytest.fixture(scope="module")
 def server():
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    try:
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    except PermissionError as exc:
+        pytest.skip(f"Loopback HTTP server ажиллуулах эрх хүрэлцэхгүй: {exc}")
     httpd.requests = []
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
@@ -119,7 +121,7 @@ def test_html_and_bad_magic_are_rejected(server, tmp_path):
     assert fetch_samples.run(manifest, tmp_path / "samples",
                              validate_only=True,
                              report=tmp_path / "report.json") == 1
-    report = json.loads((tmp_path / "report.json").read_text())
+    report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
     assert {entry["status"] for entry in report["items"]} == {"invalid"}
     assert not (tmp_path / "samples").exists()
 
@@ -176,7 +178,7 @@ def test_mock_demo_and_attribution(tmp_path):
     assert (docs / "sample_one.png").is_file()
     gif = docs / "ov-m3d-demo.gif"
     assert gif.is_file() and gif.stat().st_size <= 5 * 1024 * 1024
-    demo = json.loads((docs / "demo_manifest.json").read_text())
+    demo = json.loads((docs / "demo_manifest.json").read_text(encoding="utf-8"))
     assert demo["mode"] == "mock"
     text = readme.read_text(encoding="utf-8")
     assert "BEGIN_SAMPLE_ATTRIBUTION" in text and "END_SAMPLE_ATTRIBUTION" in text

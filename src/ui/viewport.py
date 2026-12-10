@@ -8,7 +8,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from src.geometry.spatial_3d import Intrinsics, PointPair, measure_points, sample_point_depth
+from src.geometry.spatial_3d import PointPair, measure_points, sample_point_depth
 from src.ui.mapping import (
     ViewTransform,
     side_by_side_hit_test,
@@ -51,6 +51,7 @@ class Viewport(QWidget):
         self._objects = []
         self._pairs = []
         self._frame_index = -1
+        self._frame_age = 0
         self._k = None
         self._fps = 0.0
         self._device = "CPU"
@@ -94,13 +95,14 @@ class Viewport(QWidget):
         return self._mode
 
     def set_scene(self, frame, depth, objects, pairs, frame_index, k,
-                  fps=0.0, device="CPU", threshold=0.3):
+                  fps=0.0, device="CPU", threshold=0.3, *, frame_age=0):
         old_index = self._frame_index
         self._frame = None if frame is None else frame.copy()
         self._depth = depth
         self._objects = list(objects or [])
         self._pairs = list(pairs or [])
         self._frame_index = int(frame_index)
+        self._frame_age = max(0, int(frame_age))
         self._k = k
         self._fps = float(fps)
         self._device = str(device)
@@ -112,6 +114,12 @@ class Viewport(QWidget):
         if self._selected_track_id not in {obj["track_id"] for obj in self._objects}:
             self._selected_track_id = None
         self._rebuild()
+
+    def set_frame_age(self, frame_age):
+        age = max(0, int(frame_age))
+        if age != self._frame_age:
+            self._frame_age = age
+            self.update()
 
     def set_mode(self, mode):
         if mode in VISUAL_MODES and mode != self._mode:
@@ -245,6 +253,15 @@ class Viewport(QWidget):
             self._paint_bev(painter)
         self._paint_ruler(painter)
         self._paint_hover(painter)
+        if self._frame_age:
+            painter.setFont(QFont("DejaVu Sans", 10))
+            notice = f"Дүрсний хоцролт: {self._frame_age} кадр"
+            box = painter.fontMetrics().boundingRect(notice).adjusted(-7, -4, 7, 4)
+            box.moveLeft(8)
+            box.moveBottom(self.height() - 8)
+            painter.fillRect(box, QColor(11, 17, 23, 220))
+            painter.setPen(QColor("#e3ebef"))
+            painter.drawText(box, Qt.AlignmentFlag.AlignCenter, notice)
         painter.end()
 
     def _paint_bev(self, painter):

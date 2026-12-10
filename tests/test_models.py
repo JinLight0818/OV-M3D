@@ -24,6 +24,12 @@ def test_depth_cache_focal_and_frame_size(monkeypatch):
     assert first.shape == (30, 80)
     np.testing.assert_allclose(first, 4.5)
     assert model.estimate(frame, 1, 60) is first
+    raw = model.estimate_raw(frame, 1)
+    assert model.last_frame_index == 0
+    np.testing.assert_allclose(raw, 3.0)
+    np.testing.assert_allclose(model.estimate(frame, 1, fx=80), 6.0)
+    assert model.estimate_raw(frame, 1) is raw
+    assert runtime.call_count == 1
     second = model.estimate(frame, 2, 60)
     assert second is not first and model.last_frame_index == 2
     half_frame = frame[::2, ::2]
@@ -106,7 +112,7 @@ def test_auto_compile_failure_falls_back_to_cpu(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("failure", ["compile", "infer"])
-def test_gpu_fallback(monkeypatch, tmp_path, failure):
+def test_gpu_fallback(monkeypatch, tmp_path, caplog, failure):
     attempted = []
     image = np.ones((1, 3, 28, 42), np.float32)
 
@@ -126,11 +132,30 @@ def test_gpu_fallback(monkeypatch, tmp_path, failure):
     monkeypatch.setitem(sys.modules, "openvino", SimpleNamespace(Core=lambda: core))
     path = tmp_path / "depth.xml"
     path.touch()
-    runtime = Runtime({"backend": "openvino", "device": "GPU", "ir_path": path})
+    changes = []
+    runtime = Runtime({"backend": "openvino", "device": "GPU", "ir_path": path},
+                      on_device_changed=changes.append)
     np.testing.assert_array_equal(runtime(image), image[:, 0])
     runtime(image)
     assert attempted == ["GPU", "CPU"]
     assert runtime.device == "CPU"
+    assert changes == ["CPU"]
+    assert ("эрх хүрэхгүй" if failure == "compile" else "төхөөрөмж салсан") in caplog.text
+
+
+def test_runtime_reuses_core_and_applies_cache_directory(monkeypatch, tmp_path):
+    factory = Mock()
+    compiled = factory.return_value.compile_model.return_value
+    compiled.input.return_value.shape = (1, 3, 28, 42)
+    monkeypatch.setitem(sys.modules, "openvino", SimpleNamespace(Core=factory))
+    model = tmp_path / "model.xml"
+    model.touch()
+    options = {"backend": "openvino", "ir_path": model, "cache_dir": tmp_path / "cache"}
+    depth = Runtime(options)
+    detector = Runtime(options)
+    assert depth.core is detector.core
+    factory.assert_called_once_with()
+    assert depth.core.compile_model.call_args.args[2]["CACHE_DIR"] == str(tmp_path / "cache")
 
 
 @pytest.fixture
@@ -139,8 +164,7 @@ def detector_setup(monkeypatch, tmp_path):
     dynamic = Mock()
     world = Mock(return_value=dynamic)
     monkeypatch.setitem(sys.modules, "ultralytics", SimpleNamespace(YOLOWorld=world))
-    monkeypatch.setitem(sys.modules, "ultralytics.trackers.byte_tracker", SimpleNamespace(BYTETracker=lambda args: tracker))
-    monkeypatch.setitem(sys.modules, "ultralytics.engine.results", SimpleNamespace(Boxes=lambda data, shape: data))
+    monkeypatch.setattr(detector, "ByteTrack", lambda: tracker)
 
     path = tmp_path / "detector.xml"
     path.with_suffix(".labels.json").write_text('["cup", "phone"]', encoding="utf-8")
@@ -180,7 +204,7 @@ def test_detector_shape_empty_and_subset(detector_setup):
 
     model.set_prompts(["phone"])
     runtime.return_value[0, :, 5] = [32, 32, 16, 12, 0.95, 0.85]
-    tracker.update.side_effect = lambda boxes, image: [[*boxes[0, :4], 7, *boxes[0, 4:], 0]]
+    tracker.update.side_effect = lambda boxes: [[*boxes[0, :4], 7, *boxes[0, 4:]]]
     tracks = model.detect(frame)
     assert len(tracks) == 1
     assert tracks[0].box == (24, 10, 40, 22)

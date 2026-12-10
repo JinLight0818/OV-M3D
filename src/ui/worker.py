@@ -1,7 +1,7 @@
 """GUI-г блоклохгүй capture, detector, depth ба writer worker-ууд."""
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import threading
 import time
 from typing import Callable
@@ -129,11 +129,9 @@ class _WorkerBase(QThread):
             self._stop_event.set()
         self.wake()
 
-    def stop(self, timeout_ms: int = 1000) -> bool:
+    def stop(self, timeout_ms: int | None = 1000) -> bool:
         self.request_stop()
-        if not self.isRunning():
-            return True
-        return self.wait(timeout_ms)
+        return self.wait() if timeout_ms is None else self.wait(timeout_ms)
 
     def _should_stop(self) -> bool:
         return self._stop_event.is_set()
@@ -163,8 +161,10 @@ class DetectorWorker(_WorkerBase):
     """Detector-ийг зөвхөн өөрийн QThread дотор ачаалж, ажиллуулна."""
 
     result_ready = Signal(object)
+    job_finished = Signal(object)
     prompts_updated = Signal(object)
     model_loaded = Signal(object)
+    device_changed = Signal(object)
 
     def __init__(self, config: dict, generation: Generation | None = None,
                  detector_factory: Callable[[dict], object] = Detector):
@@ -173,6 +173,7 @@ class DetectorWorker(_WorkerBase):
         self._generation = generation or Generation()
         self._factory = detector_factory
         self._detector = None
+        self._device_label = "CPU"
         self._mailbox = Mailbox()
         self._settings_lock = threading.Lock()
         self._pending_prompts = None
@@ -235,9 +236,10 @@ class DetectorWorker(_WorkerBase):
                 else:
                     self._detector = detector
                     self._config = dict(model)
+                    self._device_label = getattr(detector, "device_label", "CPU")
                     self.model_loaded.emit({
                         "kind": "detector", "initial": False,
-                        "device": getattr(detector, "device_label", "CPU"),
+                        "device": self._device_label,
                     })
             if prompts is not None and self._detector is not None:
                 try:
@@ -256,9 +258,10 @@ class DetectorWorker(_WorkerBase):
         except Exception as exc:
             self.worker_error.emit(f"Detector загвар ачаалсангүй: {type(exc).__name__}: {exc}")
             return False
+        self._device_label = getattr(self._detector, "device_label", "CPU")
         self.model_loaded.emit({
             "kind": "detector", "initial": True,
-            "device": getattr(self._detector, "device_label", "CPU"),
+            "device": self._device_label,
         })
         return True
 
@@ -286,15 +289,22 @@ class DetectorWorker(_WorkerBase):
                 detections = self._detector.detect(job.frame.bgr, track=job.track)
             except Exception as exc:
                 self.worker_error.emit(f"Detector infer алдаа: {type(exc).__name__}: {exc}")
+                self.job_finished.emit(job)
                 continue
             latency = (time.perf_counter() - started) * 1000
             if job.generation != self._generation.current():
                 self._drop()
                 continue
+            device = getattr(self._detector, "device_label", "CPU")
+            if device != self._device_label:
+                self._device_label = device
+                self.device_changed.emit({"kind": "detector", "device": device,
+                                          "generation": job.generation})
             self.result_ready.emit(DetectorResult(
                 job=job, detections=tuple(detections), latency_ms=latency,
                 generation=job.generation,
             ))
+            self.job_finished.emit(job)
         self._mailbox.close()
 
     def _cleanup(self):
@@ -305,7 +315,9 @@ class DepthWorker(_WorkerBase):
     """OpenVINO depth загварыг зөвхөн өөрийн QThread дотор ажиллуулна."""
 
     result_ready = Signal(object)
+    job_finished = Signal(object)
     model_loaded = Signal(object)
+    device_changed = Signal(object)
 
     def __init__(self, config: dict, generation: Generation | None = None,
                  depth_factory: Callable[[dict], object] = DepthEstimator):
@@ -314,6 +326,7 @@ class DepthWorker(_WorkerBase):
         self._generation = generation or Generation()
         self._factory = depth_factory
         self._depth = None
+        self._device_label = "CPU"
         self._mailbox = Mailbox()
         self._settings_lock = threading.Lock()
         self._pending_model = None
@@ -361,9 +374,10 @@ class DepthWorker(_WorkerBase):
             return
         self._depth = depth
         self._config = dict(model)
+        self._device_label = getattr(depth, "device", "CPU")
         self.model_loaded.emit({
             "kind": "depth", "initial": False,
-            "device": getattr(depth, "device", "CPU"),
+            "device": self._device_label,
         })
 
     def _load_initial(self) -> bool:
@@ -372,9 +386,10 @@ class DepthWorker(_WorkerBase):
         except Exception as exc:
             self.worker_error.emit(f"Depth загвар ачаалсангүй: {type(exc).__name__}: {exc}")
             return False
+        self._device_label = getattr(self._depth, "device", "CPU")
         self.model_loaded.emit({
             "kind": "depth", "initial": True,
-            "device": getattr(self._depth, "device", "CPU"),
+            "device": self._device_label,
         })
         return True
 
@@ -399,20 +414,35 @@ class DepthWorker(_WorkerBase):
                     self.worker_error.emit(f"Depth reset алдаа: {type(exc).__name__}: {exc}")
             started = time.perf_counter()
             try:
-                depth = self._depth.estimate(job.frame.bgr, job.frame.index,
-                                             job.intrinsics.fx)
+                estimate_raw = getattr(self._depth, "estimate_raw", None)
+                if estimate_raw is None:
+                    depth = self._depth.estimate(job.frame.bgr, job.frame.index,
+                                                 job.intrinsics.fx)
+                else:
+                    depth = estimate_raw(job.frame.bgr, job.frame.index)
+                    if self._depth.last_frame_index != job.frame.index:
+                        # Завсрын кадрт хуучин гүнийг шинэ дугаараар дамжуулахгүй.
+                        self.job_finished.emit(job)
+                        continue
             except Exception as exc:
                 self.worker_error.emit(f"Depth infer алдаа: {type(exc).__name__}: {exc}")
+                self.job_finished.emit(job)
                 continue
             latency = (time.perf_counter() - started) * 1000
             if job.generation != self._generation.current():
                 self._drop()
                 continue
+            device = getattr(self._depth, "device", "CPU")
+            if device != self._device_label:
+                self._device_label = device
+                self.device_changed.emit({"kind": "depth", "device": device,
+                                          "generation": job.generation})
             self.result_ready.emit(DepthResult(
                 job=job, depth=depth, latency_ms=latency,
                 generation=job.generation,
-                device=getattr(self._depth, "device", "CPU"),
+                device=device,
             ))
+            self.job_finished.emit(job)
         self._mailbox.close()
 
     def _cleanup(self):
@@ -427,8 +457,10 @@ class CaptureWorker(_WorkerBase):
     """
 
     frame_ready = Signal(object)
+    stream_frame_available = Signal()
     source_changed = Signal(object)
     source_eof = Signal()
+    stream_status_changed = Signal(str)
 
     def __init__(self, source: MediaSource, generation: Generation | None = None,
                  *, apply_undistort: bool | None = None,
@@ -444,6 +476,10 @@ class CaptureWorker(_WorkerBase):
         self._next_at = 0.0
         self._image_emitted = False
         self._eof = False
+        self._stream_state = None
+        self._source_announced = False
+        self.coalesce_stream_frames = False
+        self._latest_stream_job = None
         self.dropped_frames = 0
 
     @property
@@ -463,6 +499,12 @@ class CaptureWorker(_WorkerBase):
     def wake(self):
         with self._control:
             self._control.notify_all()
+
+    def take_latest_stream_frame(self) -> FrameJob | None:
+        with self._control:
+            job = self._latest_stream_job
+            self._latest_stream_job = None
+            return job
 
     def add_consumer(self, callback: Callable[[FrameJob], None]):
         with self._control:
@@ -536,9 +578,30 @@ class CaptureWorker(_WorkerBase):
             self._image_emitted = False
             self._eof = False
             self._next_at = time.monotonic()
+        self._stream_state = None
+        self._source_announced = False
+        if self._publish_stream_state() is None:
+            self._announce_source()
+
+    def _publish_stream_state(self):
+        state = getattr(self._source, "stream_state", None)
+        if state is not None and state != self._stream_state:
+            self._stream_state = state
+            self.stream_status_changed.emit(state)
+        return state
+
+    def _announce_source(self):
+        source = self._source
+        self._source_announced = True
+        self.source_changed.emit({
+            "kind": source.kind, "fps": source.fps,
+            "frame_count": source.frame_count,
+            "is_stream": getattr(source, "is_stream", False),
+            "stream_state": self._stream_state,
+        })
 
     def _emit(self, frame: Frame, generation: int):
-        if frame is None or generation != self._generation.current():
+        if self._should_stop() or frame is None or generation != self._generation.current():
             self.dropped_frames += 1
             return
         intrinsics = self._source.intrinsics
@@ -553,9 +616,21 @@ class CaptureWorker(_WorkerBase):
             source_kind=self._source.kind,
             is_stream=getattr(self._source, "is_stream", False),
         )
-        self.frame_ready.emit(job)
         with self._control:
             consumers = tuple(self._consumers)
+            coalesce = self.coalesce_stream_frames and job.is_stream
+            if coalesce:
+                pending = self._latest_stream_job
+                latest = job
+                if (pending is not None and pending.generation == job.generation
+                        and pending.frame.discontinuity and not job.frame.discontinuity):
+                    latest = replace(job, frame=replace(frame, discontinuity=True))
+                self._latest_stream_job = latest
+        if coalesce:
+            if pending is None:
+                self.stream_frame_available.emit()
+        else:
+            self.frame_ready.emit(job)
         for consumer in consumers:
             try:
                 consumer(job)
@@ -589,11 +664,6 @@ class CaptureWorker(_WorkerBase):
                     self._open(payload)
                     if payload is not old:
                         old.release()
-                    self.source_changed.emit({
-                        "kind": payload.kind, "fps": payload.fps,
-                        "frame_count": payload.frame_count,
-                        "is_stream": getattr(payload, "is_stream", False),
-                    })
                 elif kind == "undistort":
                     self._apply_undistort = payload
                     self._source.set_undistort(payload)
@@ -610,11 +680,6 @@ class CaptureWorker(_WorkerBase):
     def _run(self):
         try:
             self._open(self._source)
-            self.source_changed.emit({
-                "kind": self._source.kind, "fps": self._source.fps,
-                "frame_count": self._source.frame_count,
-                "is_stream": getattr(self._source, "is_stream", False),
-            })
             while not self._should_stop():
                 self._process_commands()
                 if self._should_stop():
@@ -630,7 +695,8 @@ class CaptureWorker(_WorkerBase):
                     self._wait_control(None)
                     continue
                 if self._paused:
-                    self._wait_control(None)
+                    stream = self._publish_stream_state()
+                    self._wait_control(0.1 if stream is not None else None)
                     continue
                 if source.kind == "video" and self._next_at:
                     delay = self._next_at - time.monotonic()
@@ -639,7 +705,12 @@ class CaptureWorker(_WorkerBase):
                         continue
                 generation = self._generation.current()
                 frame = source.read()
+                stream = self._publish_stream_state()
                 if frame is None:
+                    if getattr(source, "is_stream", False):
+                        if stream is None:
+                            self._wait_control(0.1)
+                        continue
                     self._eof = True
                     self._paused = True
                     self.source_eof.emit()
@@ -650,6 +721,8 @@ class CaptureWorker(_WorkerBase):
                     self._next_at = time.monotonic()
                     continue
                 if generation == self._generation.current():
+                    if not self._source_announced:
+                        self._announce_source()
                     self._emit(frame, generation)
                 else:
                     self.dropped_frames += 1
@@ -765,8 +838,8 @@ class PipelineWorkers:
         self.depth.start()
         self.capture.start()
 
-    def stop(self, timeout_ms: int = 1000) -> bool:
-        ok = self.capture.stop(timeout_ms)
-        ok = self.detector.stop(timeout_ms) and ok
-        ok = self.depth.stop(timeout_ms) and ok
-        return ok
+    def stop(self, timeout_ms: int | None = 1000) -> bool:
+        workers = (self.capture, self.detector, self.depth)
+        for worker in workers:
+            worker.request_stop()
+        return all([worker.stop(timeout_ms) for worker in workers])

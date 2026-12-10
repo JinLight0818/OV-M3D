@@ -8,15 +8,15 @@ import sys
 
 import cv2
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts.fetch_samples import ManifestError, load_manifest, select_items
-from src.geometry.spatial_3d import Intrinsics, TrackSmoother
-from src.viz.hud_and_bev import render_frame
+from scripts.fetch_samples import ManifestError, load_manifest  # noqa: E402
+from src.geometry.spatial_3d import Intrinsics, TrackSmoother  # noqa: E402
+from src.viz.hud_and_bev import label, render_frame  # noqa: E402
 
 BEGIN = "<!-- BEGIN_SAMPLE_ATTRIBUTION -->"
 END = "<!-- END_SAMPLE_ATTRIBUTION -->"
@@ -165,29 +165,46 @@ def _real_outputs(manifest, samples_dir, out_dir, config, max_width):
         k = Intrinsics(600.0, 600.0, 320.0, 240.0)
     smoother = TrackSmoother(**config["smoothing"])
     outputs = []
+
+    def annotate(frame, index, *, tracking, visualization_only):
+        detections = detector.detect(frame, track=tracking)
+        if visualization_only:
+            image = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+            draw = ImageDraw.Draw(image)
+            for detection in detections:
+                draw.rectangle(detection.box, outline="#70ffe4", width=2)
+                label(draw, detection.box[:2], detection.label)
+            label(draw, (14, 14), "Зөвхөн дүрслэл", size=24)
+            annotated = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
+        else:
+            depth_map = depth.estimate(frame, index, k.fx)
+            objects, pairs = measure(detections, depth_map, k, smoother, config["sampling"])
+            annotated = render_frame(frame, k, objects, pairs, config["proximity_warning_m"])
+        if annotated.shape[1] > max_width:
+            scale = max_width / annotated.shape[1]
+            annotated = cv2.resize(annotated, None, fx=scale, fy=scale)
+        return annotated
+
     for item in manifest["items"]:
         if item["type"] == "external_dataset":
             continue
         path = samples_dir / item["filename"]
         if not path.is_file():
             continue
+        detector.reset()
+        depth.reset()
+        smoother.reset()
+        visual = item.get("visualization_only", False)
         if item["type"] == "image":
             frame = cv2.imread(str(path))
             if frame is None:
                 continue
-            detections = detector.detect(frame, track=False)
-            depth_map = depth.estimate(frame, 0, k.fx)
-            objects, pairs = measure(detections, depth_map, k, smoother,
-                                     config["sampling"])
-            annotated = render_frame(frame, k, objects, pairs,
-                                     config["proximity_warning_m"])
-            if annotated.shape[1] > max_width:
-                scale = max_width / annotated.shape[1]
-                annotated = cv2.resize(annotated, None, fx=scale, fy=scale)
+            annotated = annotate(frame, 0, tracking=False, visualization_only=visual)
             name = f"{item['id']}.png"
             cv2.imwrite(str(out_dir / name), annotated)
             outputs.append({"file": name, "sample_id": item["id"],
-                            "license": item["license"], "author": item["author"]})
+                            "license": item["license"], "author": item["author"],
+                            "visualization_only": visual})
         elif item["type"] == "video":
             capture = cv2.VideoCapture(str(path))
             try:
@@ -197,15 +214,7 @@ def _real_outputs(manifest, samples_dir, out_dir, config, max_width):
                     ok, frame = capture.read()
                     if not ok:
                         break
-                    detections = detector.detect(frame, track=True)
-                    depth_map = depth.estimate(frame, index, k.fx)
-                    objects, pairs = measure(detections, depth_map, k, smoother,
-                                             config["sampling"])
-                    annotated = render_frame(frame, k, objects, pairs,
-                                             config["proximity_warning_m"])
-                    if annotated.shape[1] > max_width:
-                        scale = max_width / annotated.shape[1]
-                        annotated = cv2.resize(annotated, None, fx=scale, fy=scale)
+                    annotated = annotate(frame, index, tracking=True, visualization_only=visual)
                     frames.append(annotated)
                     index += 1
             finally:
@@ -214,7 +223,8 @@ def _real_outputs(manifest, samples_dir, out_dir, config, max_width):
                 gif = _save_gif(out_dir / f"{item['id']}.gif", frames,
                                 fps=config.get("demo_gif_fps", 10))
                 outputs.append({"file": gif.name, "sample_id": item["id"],
-                                "license": item["license"], "author": item["author"]})
+                                "license": item["license"], "author": item["author"],
+                                "visualization_only": visual})
     return outputs
 
 

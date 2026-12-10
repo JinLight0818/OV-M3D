@@ -1,6 +1,6 @@
 {
-  "generated": "2026-12-04T02:35:36.458114+00:00",
-  "mode": "mock",
+  "generated": "2026-12-04T03:29:47.079002+00:00",
+  "mode": "real",
   "manifest": "assets/samples_manifest.json",
   "outputs": [
     {
@@ -28,16 +28,10 @@
       "author": "Dietmar Rabich"
     },
     {
-      "file": "video_fair_walk.png",
+      "file": "video_fair_walk.gif",
       "sample_id": "video_fair_walk",
       "license": "CC BY 2.0",
       "author": "Natalie Maynor"
-    },
-    {
-      "file": "ov-m3d-demo.gif",
-      "sample_id": "mock-sequence",
-      "license": "synthetic",
-      "author": "OV-M3D"
     }
   ]
 }
