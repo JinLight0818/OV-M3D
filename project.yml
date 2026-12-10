@@ -1,0 +1,54 @@
+name: OVM3D
+options:
+  bundleIdPrefix: mn.ovm3d
+  createIntermediateGroups: true
+  deploymentTarget:
+    iOS: "17.0"
+  xcodeVersion: "16.0"
+packages:
+  OVM3DCore:
+    path: .
+targets:
+  OVM3D:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: OVM3DApp/Sources
+      - path: OVM3DApp/Resources/Models/OVM3DDetector.mlmodelc
+        optional: true
+        buildPhase: resources
+      - path: OVM3DApp/Resources/Models/OVM3DDetector.labels.json
+        optional: true
+        buildPhase: resources
+      - path: OVM3DApp/Resources/Models/DepthAnythingV2MetricIndoorSmall.mlmodelc
+        optional: true
+        buildPhase: resources
+    dependencies:
+      - package: OVM3DCore
+        product: OVM3DCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: mn.ovm3d.app
+        PRODUCT_NAME: OVM3D
+        INFOPLIST_FILE: OVM3DApp/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        SWIFT_VERSION: "5.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: ""
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SUPPORTS_MACCATALYST: NO
+        ENABLE_PREVIEWS: YES
+        SWIFT_EMIT_LOC_STRINGS: YES
+schemes:
+  OVM3D:
+    build:
+      targets:
+        OVM3D: all
+    run:
+      config: Debug
+    archive:
+      config: Release
