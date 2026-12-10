@@ -25,3 +25,16 @@ assets/samples/*
 !assets/samples/.gitkeep
 !assets/docs/
 !assets/docs/**
+
+# iOS / Swift package build products (do not commit model binaries)
+.build/
+.swiftpm/
+DerivedData/
+OVM3D.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+*.mlpackage/
+*.mlmodelc/
+OVM3DApp/Resources/Models/*
+!OVM3DApp/Resources/Models/README.md
+.DS_Store
