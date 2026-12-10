@@ -1,137 +1,153 @@
-# OV-M3D iPhone — эцсийн тайлан
+# OV-M3D Desktop — iPhone USB-C ба гүйцэтгэлийн тайлан
 
 ## Товч дүгнэлт
 
-OV-M3D-ийн iPhone хувилбарын бүх эх код, Linux дээр тестлэгдэх цөм, XcodeGen
-төсөл, Core ML экспортын скрипт, монгол хэлний заавар болон гар шалгалтын
-жагсаалтыг бичсэн. Linux дээр `swift test` **90 тест, 0 failure** өгсөн.
-Apple framework ашигладаг апп хэсгийг энд compile/ажиллуулах боломжгүй тул
-Mac дээрх эхний алхмууд болон бүх эргэлзээтэй API-г MANUAL_CHECKS.md-д нарийвчлан
-оруулсан.
+`iphone-app` branch дээр Python desktop апп-д iPhone-ыг USB-C кабелиар
+холбох туслах скрипт, DroidCam Wi-Fi/USB preset, sysfs камерын жагсаалт,
+latest-frame latency HUD, per-stage timing, GPU fallback-ийн шалтгаан,
+CPU/GPU benchmark болон хэмжилт идэвхгүй горимыг нэмсэн. Swift/iOS файлуудыг
+хөндөөгүй.
 
-## Юу батлагдсан (Linux)
+USB/DroidCam/iGPU-ийн physical зам бодитоор ажиллаж байгааг энд баталж
+чадахгүй. Энэ орчинд iPhone, USB-C кабель, DroidCam төхөөрөмж байхгүй.
+Тиймээс тэдгээрийг **UNVERIFIED** гэж тодорхой тэмдэглэсэн.
 
-- `swift test` — 90 meaningful XCTest:
-  - back-projection, radial distance, intrinsics scaling, rotation;
-  - depth valid range, confidence, 38% patch, 30th percentile, valid ratio;
-  - object XYZ, visible W×H, border/tiny box, pairwise distance, 0.30 m threshold;
-  - ruler median patch, valid ratio, border clipping, ΔXYZ;
-  - EMA alpha, dimensions, source reset, jump rejection;
-  - IoU tracker: two-stage high/low association, IDs, loss/recovery, expiry;
-  - YOLO raw/split/padded output decode, letterbox, normalized coordinates,
-    class-aware NMS, class filtering;
-  - snapshot keys/round-trip, atomic JSON/CSV, UTF-8 BOM, CSV escaping, session;
-  - per-device calibration median/apply/key, aspect-fill view transform;
-  - frame analyzer, calibration scale, depth-source reset, capacity-1 mailbox.
-- `swift build` debug ба release: success.
-- `swiftc -frontend -parse` бүх app Swift файл дээр: syntax success.
-- XcodeGen 2.x-ийг Linux дээр build хийж, `xcodegen generate`-ээр
-  `OVM3D.xcodeproj` үүсгэсэн; Swift package, app target, model copy script
-  phase зөв холбогдсоныг pbxproj-оос шалгасан.
-- `python3 -m py_compile scripts/export_coreml.py`, `bash -n
-  scripts/fetch_models.sh`: success.
-- `project.yml` YAML болон `Info.plist` plist parse: success; bundle id
-  `mn.ovm3d.app`, камерын монгол тайлбар, portrait/landscape ориентац байна.
+## Автоматаар батлагдсан
 
-Linux дээр Swift 6.1.2-ыг `~/.local/swift`-д гараар суулгасан (sudo боломжгүй
-байсан). Ubuntu 26.04-ийн libxml2/ICU-тэй нийцүүлэх хувилбарын сан болон
-`swift` wrapper ашигласан. Ердийн Mac/Linux дээр стандарт `swift test`
-хангалттай.
+- `QT_QPA_PLATFORM=offscreen .venv-desktop/bin/python -m pytest -q` —
+  **126 passed**.
+- `ruff check src tests scripts/bench_pipeline.py` — **All checks passed**
+  (ruff 0.17.6).
+- `bash -n scripts/iphone_usb.sh` — syntax OK.
+- `shellcheck scripts/iphone_usb.sh scripts/fetch_models.sh` — clean
+  (ShellCheck 0.11.0).
+- `scripts/bench_pipeline.py --help` — exit 0.
+- Загвар дутуу үед bench скрипт export командыг хэвлэж exit 1 болохыг тестээр
+  шалгасан.
+- `ov-m3d-desktop --self-test` offscreen — MainWindow/Detector/Depth OK.
+- Sysfs fake directory-ээр `/dev/video*` нэр, `CAP_V4L2` + MJPG + buffer=1,
+  preset/QSettings, camera coalescing, frame age/FPS/drop HUD, detection-only
+  mode, fallback reason, timing aggregation-ийг fake source-уудаар шалгасан.
+- `apt-cache` шалгалт: `idevice_id` → `libimobiledevice-utils`,
+  `iproxy` → `libusbmuxd-tools`, `usbmuxd` суусан. USB командууд энд байхгүй
+  үед скрипт sudo ажиллуулахгүйгээр зөв apt мөрийг хэвлэж exit 2 болсныг
+  ажиллуулж шалгасан.
 
-## Юу compile/ажиллаагүй (Mac-only)
+## Гүйцэтгэлийн анхны дүгнэлт
 
-- `xcodebuild`, iOS Simulator/device launch.
-- ARKit: ARSCNView camera preview, `.sceneDepth`, ARDepthData Float32/confidence.
-- Core ML: YOLO detector output layout, Vision `.scaleFit`, metric depth model
-  input/output, `.mlmodelc` bundle loading.
-- SwiftUI overlay orientation/hit testing, color map, HUD.
-- `ImageRenderer` + `ARSCNView.snapshot` PNG composite.
-- Free Apple ID 7-day provisioning, Trust developer profile.
-- Physical tape-measure accuracy:
-  - LiDAR target ±3% at 0.5, 1, 2, 3 m;
-  - calibrated monocular target ±10%.
-- 10-minute thermal, permission-denied, interruption and share-sheet flows.
+`scripts/bench_pipeline.py`-г энэ орчин дээр бодит OpenVINO IR-үүдээр
+(5 measured frame + 1 warmup, `assets/docs/indoor_cup_desk.png`) ажиллуулсан.
+Энэ нь iPhone эсвэл physical гараар хийсэн шалгалт биш:
 
-Эдгээрийн бүрэн жагсаалт, ялангуяа бүх `// VERIFY-ON-MAC` зүйл:
-`MANUAL_CHECKS.md` §9.
+| Хэсэг | Mean | p95 | FPS |
+|---|---:|---:|---:|
+| Detector CPU | 278.7 ms | 385.3 ms | ~3.6 |
+| Depth CPU | 544.9 ms | 754.7 ms | ~1.8 |
+| Depth GPU (OpenVINO) | 111.0 ms | 116.5 ms | ~9.0 |
+
+Ижил process дээр GPU depth ашигласан detector хэмжилт 358.3 ms байсан ч
+detector нь CPU дээр ажилладаг. Дүгнэлт: **Wi-Fi/кабель хоцролтоос гадна
+локал inference өөрөө аль хэдийн ноцтой bottleneck байж болно**. Default
+`depth_every_n_frames`-ийг 2-оос 4 болгож, CPU үед 4–6 сонгохыг UI болон
+зааварт тусгасан. GPU-ийн бодит production гүйцэтгэл, iGPU зам нь
+**UNVERIFIED**; physical шалгалтаар дахин батална.
+
+## UNVERIFIED hardware замууд
+
+- `usbmuxd` + `iproxy`-оор iPhone дээрх DroidCam-ын 4747 порт руу хүрэх эсэх.
+- iPhone Trust/pairing, кабель, usbmuxd udev/service.
+- Браузераар `http://127.0.0.1:4747/video` видео тогтвортой урсах эсэх.
+- DroidCam Linux client-ийн iOS USB + v4l2loopback path B.
+- Physical V4L2 камер, iGPU, thermal, бодит Wi-Fi vs USB frame age/FPS.
+- Эдгээрийг `MANUAL_CHECKS.md`-ийн 1–7 дарааллаар шалгаж, үр дүнг бичнэ.
 
 ## Гол шийдвэрүүд
 
-1. **Python desktop-ыг хөндөөгүй.** Хуучин Python source, config, test хэвээр.
-   Хуучин root README/AGENTS/PLANS/MANUAL_CHECKS-ийг backup болгож хадгалсан:
-   `README-desktop.md`, `MANUAL_CHECKS-desktop.md`,
-   `.agent/AGENTS-desktop.md`, `.agent/PLANS-desktop.md`.
-2. **Цөм нь root Swift package.** `Sources/OVM3DCore`-д Apple framework байхгүй;
-   `swift test` Linux дээр ажиллана. App код `OVM3DApp/`-д тусдаа.
-3. **Метрийн depth.** Apple-ийн `DepthAnythingV2SmallF16` нь relative depth тул
-   метрийн XYZ-д тохиромжгүй. Small metric indoor checkpoint-ыг
-   `scripts/export_coreml.py`-оор Core ML болгоно. Small checkpoint
-   upstream-ийн мэдээлснээр Apache-2.0; HF metric card-д license талбар
-   давтагдаагүй тул түгээхийн өмнө баталгаажуулна. Base/large CC-BY-NC-4.0.
-4. **Загварууд git-д орохгүй.** `.mlpackage` экспортлоод `coremlcompiler`-оор
-   `.mlmodelc` болгож, XcodeGen post-build script-ээр багцална. Загваргүй
-   төслийг ч generate/build хийж болно; апп crash биш, монгол мессеж харуулна.
-5. **Detection output-ыг хоёр хэлбэрээр дэмжсэн.** Ultralytics хувилбараас
-   хамаарч нэг raw tensor эсвэл `confidence`+`coordinates`; NMS, letterbox,
-   normalized/pixel coordinate-ыг `OVM3DCore` дээр тестэлсэн.
-6. **Калибровк.** Монокуляр замд per-device model identifier + native sensor
-   resolution key-тэй UserDefaults профайл; медиан scale; LiDAR-д зөвхөн
-   шалгалт, коэффициент хэрэглэхгүй.
-7. **Хэмжилтийн дүрэм.** Python `spatial_3d.py`-ийн геометр, 38%/30th
-   percentile, EMA, snapshot schema-г баримталсан. Python object sampler-т
-   байхгүй 0.05…20 m/valid-ratio 0.5 хаалтыг iPhone spec-ийн дагуу нэмсэн.
+1. Path A-г хамгийн бага кодын зам гэж сонгосон: одоогийн HTTP video reader
+   хэвээр, зөвхөн USB TCP tunnel. Гэхдээ хүрэх эсэх нь бодит шалгалтаас
+   хамаарна.
+2. Скрипт нь sudo ажиллуулахгүй. `libimobiledevice-utils` ба
+   `libusbmuxd-tools` гэсэн багцын нэрийг apt-cache-аар шалгаж, зөвхөн
+   хэрэглэгчид хэвлэнэ.
+3. Camera picker нь `/sys/class/video4linux/*/name`-ыг уншина; sysfs байхгүй
+   үед index-ийн fallback. Linux дээр `CAP_V4L2`, MJPG, сонгосон resolution,
+   `CAP_PROP_BUFFERSIZE=1`.
+4. Wi-Fi (DroidCam), iPhone USB (127.0.0.1:4747), Custom preset нэмж, сүүлийн
+   сонголтыг QSettings-д хадгална. URL-ийн userinfo/query/fragment хуучин
+   redaction хэвээр.
+5. URL болон camera source хоёуланд нь capacity-1 latest-frame coalescing
+   ашиглана. Source FPS, frame age ms, dropped frames-ыг HUD-д харуулна.
+6. Timing-ийг immutable `Frame`/`FrameJob` timestamp-аар дамжуулж, GUI thread
+   дээр source-ийн mutable талбарыг уншихгүй.
+7. `DepthEstimator`/`Runtime` нь GPU→CPU fallback-ийн exception текстийг
+   хадгалж, worker → HUD/status bar/log руу дамжуулна.
+8. `Идэвхгүй хэмжилт` үед detector ажиллаж, detection-only box гарна; depth
+   ажил илгээхгүй, ирсэн depth-ийг алгасна.
+9. CPU default depth interval 4. Detector downscale 0.75×/0.5× нь зөвхөн
+   preprocessing-ийг багасгана; model input 640 хэвээр гэдгийг docs-д
+   тодорхой бичсэн.
+10. 66 pre-existing ruff issue-ийг safe/unsafe auto-fix болон зөвхөн
+    worker-boundary broad exception/ValueError contract-д зориулсан
+    `BLE001`/`TRY004` lint config-оор цэвэрлэсэн.
 
-## Mac дээрх эхний 3 алхам
+## Хэрэглэгчийн эхний 3 алхам
 
-1. **Загвар ба Xcode төсөл бэлтгэх.**
-
+1. **Утас ба багц бэлтгэх.**
    ```bash
-   brew install xcodegen
-   scripts/fetch_models.sh --install
-   xcodegen generate
+   sudo apt install libimobiledevice-utils libusbmuxd-tools
+   systemctl status usbmuxd
+   idevice_id -l
    ```
+   iPhone-оо нээж, USB-C кабелиар холбож, **Trust this computer** дарна.
+   `idevice_id -l` хоосон бол кабель/Trust/usbmuxd-ийг шалгана.
 
-   Эхний команд нь Core ML загваруудыг экспортлож, `.mlmodelc` болгоно.
-   `--install` нь тусдаа `.venv-ios` Python орчин үүсгэнэ; интернэт зөвхөн энэ
-   бэлтгэлийн үед хэрэгтэй, апп runtime-д хэрэггүй.
-
-2. **Xcode дээр нээж, signing тохируулах.**
-
+2. **Tunnel нээж, браузераар батлах.**
    ```bash
-   open OVM3D.xcodeproj
+   scripts/iphone_usb.sh 4747 4747
    ```
+   Скрипт `PROBE: OK` ба `http://127.0.0.1:4747/video` хэвлэнэ. Браузераар
+   энэ URL-ыг нээж, видео тогтвортой урсаж байгааг батална. Энэ алхам
+   UNVERIFIED; browser амжилттай болсны дараа л апп-д оруулна.
 
-   `OVM3D` target → Signing & Capabilities → Team-д Apple ID сонгоно. Үнэгүй
-   account бол provisioning 7 хоног; iPhone дээр Settings → General → VPN &
-   Device Management → Developer App → Trust хийнэ.
+3. **Апп ба benchmark.**
+   ```bash
+   QT_QPA_PLATFORM=xcb .venv-desktop/bin/ov-m3d-desktop
+   ```
+   **Stream preset → iPhone USB (127.0.0.1:4747)** → Connect. HUD-ийн source
+   FPS/frame age/drop болон stage ms-ийг Wi-Fi үетэй харьцуулна. Дараа нь:
+   ```bash
+   .venv-desktop/bin/python scripts/bench_pipeline.py \
+     --image assets/docs/indoor_cup_desk.png --depth-device CPU
+   .venv-desktop/bin/python scripts/bench_pipeline.py \
+     --image assets/docs/indoor_cup_desk.png --depth-device GPU
+   ```
+   Хэрэв frame age өндөр, inference ms хэвийн бол кабель/Wi-Fi; inference ms
+   өндөр бол CPU/GPU depth interval/downscale тал руу харна. Path A болохгүй
+   бол MANUAL_CHECKS.md-ийн path B (DroidCam client → v4l2loopback) руу шилжинэ.
 
-3. **Физик iPhone дээр ажиллуулж, шалгалтын дарааллыг эхлүүлэх.**
-   Эхлээд `MANUAL_CHECKS.md` §1–§2 (build, камер, зөвшөөрөл), дараа нь
-   LiDAR эсвэл монокуляр замаар §3/§4-ийн 0.5, 1, 2, 3 м-ийн туузан
-   хэмжилтийг хийнэ. Монокуляр бол эхлээд "Зай" → 2–3 цэгийн калибровк.
+## Файлын өөрчлөлт
 
-## Файлын хяналтын жагсаалт
+- `scripts/iphone_usb.sh`, `scripts/bench_pipeline.py`
+- `src/media/devices.py`, `src/media/media_source.py`
+- `src/ui/controls.py`, `src/ui/main_window.py`, `src/ui/viewport.py`,
+  `src/ui/worker.py`, `src/ui/desktop.py`
+- `src/models/runtime.py`, `src/models/detector.py`, `src/models/depth_estimator.py`
+- `src/diagnostics/timing.py`
+- `config/default_config.yaml`, `pyproject.toml` (ruff config only)
+- tests: device/sysfs, V4L2, presets, timing HUD, camera coalescing,
+  measurement-off, fallback reason, downscale, timing aggregation, bench CLI,
+  USB helper syntax/help
+- `README.md` desktop section, `MANUAL_CHECKS.md`, `README-desktop.md`,
+  `.agent/PLANS.md`, `.agent/REPORT.md`, `AGENTS.md`
 
-- `Package.swift`, `Sources/OVM3DCore/`, `Tests/OVM3DCoreTests/`
-- `OVM3DApp/Sources/`, `OVM3DApp/Info.plist`, `OVM3DApp/Resources/Models/`
-- `project.yml`
-- `scripts/export_coreml.py`, `scripts/fetch_models.sh`
-- `README.md`, `MANUAL_CHECKS.md`, `.agent/PLANS.md`
-- Desktop backup docs (дээр дурдсан)
+## Хязгаарлалт
 
-## Хязгаарлалт ба эрсдэл
-
-- Хамгийн том эрсдэл: Mac дээр анхны compile. Зарим SwiftUI/ARKit/Core ML
-  API-г зөвхөн документ, туршлагад тулгуурлан бичсэн; `// VERIFY-ON-MAC`-аар
-  тэмдэглэсэн.
-- ARSCNView-ийн камерын preview ба SwiftUI overlay-ийн aspect-fill/orientation
-  нийцлийг физик төхөөрөмж дээр заавал шалгана.
-- YOLO Core ML гаралтын layout нь Ultralytics хувилбар бүрт өөр байж болно;
-  апп хоёр мэдэгдэж буй layout-ыг дэмждэг ч, шинэ хувилбар гарвал
-  `export_coreml.py` болон decoder-ыг шинэчилнэ.
-- Apple-ийн relative depth загварыг ашиглахыг хүсвэл affine/scale тааруулалт
-  нэмэх шаардлагатай; одоогийн апп метрийн загвар шаардана.
-- Free Apple ID-ийн 7 хоногийн хязгаар, App Store/Android/cloud/training
-  хүрээнээс гадуур.
-- Python desktop-ийн өмнөх uncommitted өөрчлөлтүүдийг commit хийгээгүй;
-  зөвхөн iPhone ажил, түүний backup docs-ыг commit хийнэ.
+- Physical iPhone/USB/DroidCam, iGPU, V4L2 камер, browser stream,
+  hardware Trust/pairing, thermal, бодит frame age/FPS — бүгд UNVERIFIED.
+- `iproxy` зөвхөн TCP proxy; video decode/FFmpeg болон DroidCam серверын
+  бодит 4747 listening interface-аас хамаарна.
+- `droidcam-cli` iOS USB-ийн яг аргументыг official docs дээр баталж
+  чадаагүй тул таамаглаагүй; GUI client/v4l2loopback замыг ашиглана.
+- Local benchmark нь зөвхөн энэ host-ийн нэг зураг дээрх inference; iPhone
+  эсвэл хэрэглэгчийн iGPU-ийн баталгаа биш.
+- Free-account/Swift/App Store ажлын хүрээнээс гадуур.

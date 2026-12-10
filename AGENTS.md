@@ -6,3 +6,5 @@
 - UI strings Mongolian; identifiers and tests English.
 - Never `git reset --hard`, amend, push, or revert changes you did not make.
 - Multi-step work follows `.agent/PLANS.md`. Done = tests green + PLANS.md updated.
+- Never claim hardware paths (iPhone, USB, iGPU) work without a recorded manual check; mark them UNVERIFIED.
+- Never run sudo or change system config from scripts; print the commands instead.

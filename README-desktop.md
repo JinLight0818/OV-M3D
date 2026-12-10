@@ -1,5 +1,10 @@
 # OV-M3D
 
+> **Desktop-ийн iPhone USB-C кабель, source preset, HUD timing, CPU/GPU
+> benchmark:** [README.md-ийн Desktop хэсэг](README.md#ov-m3d-desktop-iphone-usb-c-кабелиар).
+> Бүх iPhone/USB замыг physical төхөөрөмж дээр шалгах хүртэл UNVERIFIED гэж үзнэ.
+
+
 **Open-Vocabulary 3D Spatial Measurement (RGB + ToF Fusion)**<br>
 *Монокуляр гүн болон ToF мэдрэгчийн нэгдэлд суурилсан дурын объектын 3D хэмжилт, хяналтын систем*
 

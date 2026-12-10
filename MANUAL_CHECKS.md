@@ -1,4 +1,166 @@
-# OV-M3D iPhone — гар шалгалтын жагсаалт
+# OV-M3D гар шалгалтын нэгдсэн жагсаалт
+
+> **UNVERIFIED:** iPhone 15 Pro Max, USB-C кабель, DroidCam, Ubuntu-ийн
+> physical camera, iGPU зэргийг энэ ажлын орчинд шалгах боломжгүй байсан.
+> Доорх 1–7-г зөвхөн хэрэглэгч Mac/Ubuntu физик орчинд гүйцэтгэнэ. Linux дээр
+> зөвхөн unit/UI test, syntax, багцын нэр, fake source-ууд шалгагдсан.
+
+## Desktop: iPhone USB-C ба гүйцэтгэлийн шалгалт
+
+### 0. Linux дээр аль хэдийн шалгагдсан
+
+- [x] `QT_QPA_PLATFORM=offscreen .venv-desktop/bin/python -m pytest -q` —
+      126 passed (USB/UI/timing fake source-ууд орно).
+- [x] `.venv-desktop/bin/python -m ruff check src tests scripts/bench_pipeline.py`
+      — All checks passed.
+- [x] `bash -n scripts/iphone_usb.sh` — syntax OK.
+- [x] `.venv-desktop/bin/shellcheck scripts/iphone_usb.sh scripts/fetch_models.sh`
+      — clean (ShellCheck 0.11.0).
+- [x] `scripts/bench_pipeline.py --help` — exit 0; missing-model path exit 1
+      болон export командыг тестээр шалгасан.
+- [x] `apt-cache` дээр `libimobiledevice-utils` (idevice_id) ба
+      `libusbmuxd-tools` (iproxy) байгааг шалгасан; скрипт sudo ажиллуулахгүй.
+
+### 1. iPhone-ыг idevice_id-ээр харах
+
+```bash
+idevice_id -l
+```
+
+Хүлээгдэх: утасны UDID нэг буюу хэд хэдэн мөрөөр гарна. Хоосон бол:
+
+```bash
+systemctl status usbmuxd
+```
+
+Утас нээлттэй, Trust хийгдсэн, өгөгдөл дамжуулдаг кабель, зөв порт байх
+ёстой. `usbmuxd` идэвхгүй бол зөвхөн хэрэглэгч өөрөө
+`sudo systemctl restart usbmuxd` ажиллуулна; repo script үүнийг хийхгүй.
+
+### 2. iproxy tunnel эхлүүлэх
+
+```bash
+cd /home/jinlight/OV-M3D
+scripts/iphone_usb.sh 4747 4747
+```
+
+Хүлээгдэх (жишээ):
+
+```text
+usbmuxd: active
+Илэрсэн iPhone:
+  <UDID>
+iproxy-г эхлүүлж байна: 127.0.0.1:4747 -> iPhone:4747
+PROBE: OK — HTTP/1.1 200 OK
+...
+Апп-д тавих URL:
+  http://127.0.0.1:4747/video
+```
+
+`PROBE: FAIL` гарвал скрипт туслах шалтгаан хэвлэнэ. DroidCam `HEAD`-ийг
+дэмжихгүй байж болзошгүй тул 3-р алхам заавал хийгдэнэ. Скриптийг Ctrl-C
+хийхэд iproxy зогсох ёстой.
+
+Хэрэв команд дутуу бол скрипт зөвхөн дараах мөрийг хэвлэнэ (sudo-г өөрөө
+ажиллуулахгүй):
+
+```bash
+sudo apt install libimobiledevice-utils libusbmuxd-tools
+```
+
+### 3. Браузераар видео шалгах
+
+Браузераар нээнэ:
+
+```text
+http://127.0.0.1:4747/video
+```
+
+Хүлээгдэх: DroidCam-ын видео тасралтгүй, хөлдөхгүй, хэт удаан delayгүй
+урсана. Энэ бол path A-ийн хамгийн чухал шалгалт. Браузераар урсахгүй бол
+апп-д оруулахгүй; DroidCam сервер, Trust, usbmuxd, портыг дахин шалгана.
+Энэ алхам бүхэлдээ **UNVERIFIED**; browser-ийн бодит FPS/хоцролтыг тэмдэглэнэ.
+
+### 4. Апп-д USB preset-ээр холбох
+
+```bash
+QT_QPA_PLATFORM=xcb .venv-desktop/bin/ov-m3d-desktop
+```
+
+- Эх сурвалж → **Stream preset** → **iPhone USB (127.0.0.1:4747)**.
+- **Connect Stream**.
+- Хүлээгдэх: `IP camera stream · амьд`; HUD-ийн timing мөрөнд source FPS,
+  frame age, dropped, capture/detector/depth/measure/render/E2E харагдана.
+- Камерын жагсаалтад `/dev/video*` нэрс харагдана; **↻** товчоор дахин уншина.
+- GPU→CPU fallback гарвал status bar/HUD-д exception текст 12 секунд харагдана.
+
+### 5. Wi-Fi ба USB-ийг харьцуулах
+
+1. Wi-Fi preset эсвэл Custom `http://192.168.0.224:4747/video`-оор холбогдоно.
+2. 60 секунд тогтвортой байлгаж, HUD-ийн `Эх ... fps`, `frame age ... ms`,
+   `drop ...` болон inference мөрүүдийг тэмдэглэнэ.
+3. USB preset рүү шилжиж, ижил 60 секунд хэмжинэ.
+4. Дараах дүгнэлтийг бичнэ:
+   - frame age USB дээр мэдэгдэхүйц бага, inference ms ижил → сүлжээ/DroidCam;
+   - frame age ижил, detector/depth ms өндөр → локал inference;
+   - хоёулаа муу → CPU/GPU ачаалал + камерын resolution/fps.
+5. `--diagnose` болон app log дахь `TIMING ...` мөрүүдийг хавсаргана.
+   Log нь 30 HUD update тутам capture/detector/depth/measure/render/E2E-ийн
+   mean/p95-г бичнэ.
+
+### 6. CPU vs GPU benchmark
+
+```bash
+.venv-desktop/bin/python scripts/bench_pipeline.py   --image assets/docs/indoor_cup_desk.png --depth-device CPU --frames 30
+.venv-desktop/bin/python scripts/bench_pipeline.py   --image assets/docs/indoor_cup_desk.png --depth-device GPU --frames 30
+```
+
+Хүлээгдэх: detector нь CPU (OpenVINO) дээр, depth нь CPU/GPU дээр ажиллаж,
+mean/p95/FPS болон actual device/fallback reason хэвлэгдэнэ. Загвар байхгүй
+бол `python -m src.models.export_openvino` гэсэн export команд хэвлэгдээд
+exit 1 болно. Загварууд байгаа үед л бодит тоо гарна; энэ орчинд загварууд
+байгаа ч **physical GPU байхгүй** тул зөвхөн CPU/fallback кодын замыг тестээр
+шалгасан.
+
+Тохируулга:
+
+- depth CPU бол **Гүн алхам**-ыг 4–6 болгоно;
+- **Detector жижигрүүлэх** 0.75×/0.5× нь preprocessing-ыг багасгана, гэхдээ
+  model input 640 хэвээр тул inference-ийн хурд их өөрчлөгдөхгүй;
+- зөвхөн detector хурдыг хэмжих бол **Идэвхгүй хэмжилт**-ийг асаана.
+
+### 7. Path A болохгүй бол Path B
+
+DroidCam-ийн албан ёсны Linux хуудаснаас батлагдсан
+(<https://www.dev47apps.com/droidcam/linux/>): iOS USB холболт `usbmuxd`
+ашиглана; GUI client эсвэл `droidcam-cli` бий; видео нь `v4l2loopback-dkms`
+эсвэл DroidCam-ийн `v4l2loopback-dc`-ээр `/dev/video*` болно. Ubuntu дээр
+`v4l2loopback-dkms`, `v4l-utils` пакетууд apt-cache-д байгааг шалгасан.
+
+Албан ёсны хуудсанд `droidcam-cli`-ийн iOS USB-ийн яг аргумент бичээгүй тул
+энд таамагласан команд оруулаагүй. Хийх дараалал:
+
+1. DroidCam-ийн official зааврын дагуу `v4l2loopback`-ыг суулгана;
+   энэ repo/system script нь sudo эсвэл модуль ачаалах үйлдэл хийхгүй.
+2. DroidCam GUI client-ыг нээж, iOS USB төхөөрөмжөө сонгоно.
+3. `lsmod | grep v4l2loopback` (DroidCam-ийн DC модуль бол
+   `v4l2loopback_dc`) болон `/dev/video*` гарч байгааг шалгана.
+4. Апп-ын **Камер** жагсаалтыг **↻**-ээр шинэчилж, DroidCam/loopback нэрийг
+   сонгоно.
+5. Камер нээгдэж, HUD-д source FPS/frame age харагдана. Path B мөн
+   **UNVERIFIED**.
+
+### Хэмжилтийн бүртгэл
+
+| Огноо | Зам | Кабель/сүлжээ | Source FPS | Frame age ms | Drop | Detector ms | Depth ms | E2E ms | Тэмдэглэл |
+|---|---|---|---|---:|---:|---:|---:|---:|---|
+| | A USB | | | | | | | | |
+| | Wi-Fi | | | | | | | | |
+| | B v4l2 | | | | | | | | |
+
+---
+
+## iPhone апп — хуучин гар шалгалтын жагсаалт
 
 Linux дээр `swift test` ажиллана. Доорх зүйлсийг Mac болон физик iPhone дээр
 гүйцэтгэнэ. `// VERIFY-ON-MAC` гэж код дотор тэмдэглэсэн API бүр энд байна.

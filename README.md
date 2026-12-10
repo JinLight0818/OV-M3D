@@ -8,8 +8,9 @@
 явагдана. Сүлжээ, аккаунт, телеметр, аналитик ашиглахгүй.
 
 > Python desktop хувилбарын хуучин тайлбарыг [README-desktop.md](README-desktop.md)-ээс,
-> desktop-ийн гар шалгалтыг [MANUAL_CHECKS-desktop.md](MANUAL_CHECKS-desktop.md)-ээс үзнэ үү.
-> Энэ ажлын явцад Python эх код өөрчлөгдөөгүй.
+> desktop-ийн гар шалгалтыг [MANUAL_CHECKS.md](MANUAL_CHECKS.md)-ээс үзнэ үү.
+> iPhone USB-C кабель, source preset, timing HUD ба benchmark-ийг доорх
+> **OV-M3D Desktop: iPhone USB-C кабелиар** хэсгээс үзнэ үү.
 
 ## Хурдан эхлэл (Mac дээр)
 
@@ -224,3 +225,158 @@ xcodebuild -project OVM3D.xcodeproj -scheme OVM3D \
   license-ийг түгээхийн өмнө баталгаажуулна. Apple-ийн Core ML build нь
   харьцангуй гүн тул ашиглагдаагүй.
 - `OVM3DCore` нь Foundation-оос өөр Apple framework импортлохгүй.
+
+---
+
+## OV-M3D Desktop: iPhone USB-C кабелиар
+
+> **UNVERIFIED:** энэ орчинд iPhone, USB-C кабель, DroidCam апп байхгүй тул
+> доорх замыг бодитоор ажиллуулж шалгаагүй. Зөвхөн командуудын syntax,
+> багцын нэр, апп-ын кодын зам болон өөр өөр fake source-уудыг тестээр
+> шалгасан. Эхний бодит шалгалтыг браузераар хийнэ.
+
+iPhone нь Linux дээр шууд UVC вебкамер болж харагддаггүй. Хамгийн бага
+өөрчлөлттэй зам нь `usbmuxd` + `iproxy`-оор iPhone дээрх DroidCam серверийн
+TCP портыг USB-ээр локал порт руу дамжуулж, одоогийн HTTP video reader-ээр
+унших юм. Энэ таамаглал нь DroidCam сервер зөвхөн Wi-Fi интерфейс биш,
+usbmuxd-ээр хүрэх порт дээр сонсож байгааг шаардана.
+
+### 1. Багц ба утасны тохиргоо
+
+Ubuntu дээр дараах багцуудыг шалгасан (энд sudo ажиллуулаагүй):
+
+```bash
+sudo apt install libimobiledevice-utils libusbmuxd-tools
+```
+
+`idevice_id` нь `libimobiledevice-utils`, `iproxy` нь `libusbmuxd-tools`
+багцад байна. `usbmuxd` нь тусдаа үйлчилгээ; ихэвчлэн аль хэдийн суусан
+байдаг. Шалгах:
+
+```bash
+idevice_id -l
+systemctl status usbmuxd
+```
+
+Утас дээр:
+
+1. DroidCam-ыг нээж, камерын дэлгэц бэлэн болгоно.
+2. USB-C ↔ USB-C кабелиар Ubuntu зөвт холбоно.
+3. iPhone дээр **Trust this computer / Энэ компьютерт итгэх** дарна.
+4. Утасны дэлгэцийг түгжихгүй байх; дахин холбох шаардлагатай бол кабелиа
+   салгаж залгана.
+
+Хэрэв `idevice_id -l` хоосон бол утас түгжигдсэн, Trust хийгдээгүй,
+`usbmuxd` ажиллахгүй, эсвэл цэнэглэх-only кабель байж болно. `usbmuxd`
+багцтай ирдэг udev дүрэм (`/usr/lib/udev/rules.d/39-usbmuxd.rules`) ажиллаж
+байх ёстой. Дахин холбож, `systemctl status usbmuxd`-ийг шалгана.
+
+### 2. Локал TCP tunnel
+
+```bash
+scripts/iphone_usb.sh [local_port] [device_port]
+# жишээ: scripts/iphone_usb.sh 4747 4747
+```
+
+Скрипт нь:
+
+- `idevice_id`, `iproxy`, `curl`-ийг шалгана; дутуу бол зөвхөн
+  `sudo apt install ...` мөрийг хэвлэнэ (өөрөө sudo ажиллуулахгүй);
+- `idevice_id -l`-ээр утас харна; хоосон бол Trust/reconnect заавар өгнө;
+- локал портын завгүй байдлыг `ss`-ээр шалгана;
+- `iproxy LOCAL DEVICE`-ийг background-д эхлүүлж, PID-ийг хадгалж,
+  EXIT/INT/TERM үед устгана;
+- `http://127.0.0.1:4747/video` руу `curl -sS -m 5 -I` хийнэ;
+- `PROBE: OK` эсвэл `PROBE: FAIL` болон боломжит шалтгааныг хэвлэнэ;
+- апп-д тавих URL-ыг хэвлээд Ctrl-C хүртэл ажиллана.
+
+DroidCam зарим тохиолдолд `HEAD` хүсэлтэд 405 буцаадаг. Тиймээс `PROBE: OK`
+боловч HTTP 2xx/3xx биш бол браузераар `GET` хийх нь шийдвэрлэх шалгалт.
+`PROBE: FAIL` үед ч iproxy ажиллаж байвал браузераар шалгаж болно.
+
+### 3. Апп дээр холбох
+
+1. `OV-M3D Desktop`-ыг нээнэ.
+2. Эх сурвалжийн **Stream preset**-оос **iPhone USB (127.0.0.1:4747)**-ыг
+   сонгоно; URL нь `http://127.0.0.1:4747/video` болж дүүрнэ.
+3. **Connect Stream** дарна.
+4. HUD дээр `Эх ... fps`, `frame age ... ms`, `drop ...` болон
+   capture/detector/depth/measure/render/E2E хугацааг харна.
+
+Wi-Fi хувилбартай харьцуулахдаа **Wi-Fi (DroidCam)** preset эсвэл Custom
+URL ашиглана. `192.168.0.224` нь тухайн утасны одоогийн Wi-Fi хаяг; IP
+өөрчлөгдвөл Custom-оор засна. Preset болон сүүлийн амжилттай URL нь
+QSettings-д хадгалагдана; URL-ийн нууц хэсгийг хадгалахгүй.
+
+### 4. Алдаа засах
+
+- **`idevice_id -l` хоосон:** утсаа нээх, Trust, өөр кабель/порт, `usbmuxd`
+  үйлчилгээ, udev rules-ийг шалгана. `iproxy`-г утасгүйгээр ажиллуулахгүй.
+- **Локал порт завгүй:** `scripts/iphone_usb.sh 4748 4747`, дараа нь апп-д
+  `http://127.0.0.1:4748/video` өгнө.
+- **`PROBE: FAIL`:** DroidCam сервер 4747-д сонсохгүй, зөвхөн Wi-Fi
+  интерфейс дээр bind хийсэн, эсвэл usbmuxd/Trust асуудалтай байж болно.
+  Браузераар шалгах; болохгүй бол доорх path B.
+- **Видео хөлдөх:** DroidCam-ыг дахин нээх, кабелиа салгаж залгах, апп-ын
+  reconnect/backoff-ыг хүлээх. Frame age өсөж байвал сервер/кабель, зөвхөн
+  inference ms өндөр байвал CPU/GPU ачаалал.
+- **GPU→CPU fallback:** HUD/status bar дахь exception текстийг харна;
+  `--diagnose` нь OpenVINO-гийн боломжит төхөөрөмжүүдийг харуулна.
+
+### 5. Path B: DroidCam client → v4l2loopback
+
+Энэ нь зөвхөн баримтжуулсан fallback; апп-ын код үүнийг автоматаар
+суулгахгүй, системийн тохиргоо өөрчлөхгүй.
+
+DroidCam-ийн албан ёсны Linux хуудаснаас баталсан зүйл
+(<https://www.dev47apps.com/droidcam/linux/>):
+
+- DroidCam Linux client нь iOS USB холболтод `usbmuxd`-тэй харилцана.
+- Linux client нь GUI эсвэл `droidcam-cli` хэлбэрээр байна.
+- Видео нь `v4l2loopback-dkms` эсвэл DroidCam-ийн `v4l2loopback-dc`
+  модулиар `/dev/video*` төхөөрөмж болно.
+
+Баталж чадаагүй зүйл: `droidcam-cli`-ийн iOS USB-ийн яг аргументын
+синтаксийг албан ёсны хуудас дээр тодорхой бичээгүй. Тиймээс энэ repo-д
+таамагласан CLI команд оруулаагүй. GUI client ашиглах нь илүү найдвартай;
+DroidCam-ийн зааврын дагуу `v4l2loopback` суулгаж, client-ыг эхлүүлсний
+дараа апп-ын **Камер** жагсаалтыг ↻ товчоор шинэчилж, нэрлэгдсэн
+`/dev/video*` төхөөрөмжийг сонгоно.
+
+Ubuntu дээр `v4l2loopback-dkms` (apt-cache-аар шалгасан) эсвэл DroidCam-ийн
+тусдаа `v4l2loopback-dc` драйверыг албан ёсны зааврын дагуу суулгана;
+`v4l-utils` нь төхөөрөмжийг шалгахад тустай. Эдгээрийг энэ repo-гийн скрипт
+суулгахгүй.
+
+Апп нь Linux дээр `cv2.CAP_V4L2`-оор нээж, MJPG, сонгосон нягтрал,
+`CAP_PROP_BUFFERSIZE=1`-ийг хүснэ; энэ нь loopback/UVC төхөөрөмжийн frame
+хуримтлалыг багасгана. `/sys/class/video4linux/*/name` байхгүй үед
+Windows/бусад системд дугаарын жагсаалт руу шилжинэ.
+
+### 6. Inference-ийн хурд: bench script
+
+```bash
+.venv-desktop/bin/python scripts/bench_pipeline.py --help
+.venv-desktop/bin/python scripts/bench_pipeline.py \
+  --image assets/docs/indoor_cup_desk.png --depth-device CPU
+.venv-desktop/bin/python scripts/bench_pipeline.py \
+  --image assets/docs/indoor_cup_desk.png --depth-device GPU
+```
+
+Скрипт нь GUIгүйгээр бодит detector/depth IR-ийг ачаалж, detector ба depth-ийг
+тусад нь дундаж/p95/ FPS-ээр хэмжинэ. Загвар байхгүй бол export командыг
+хэвлээд exit 1 болно. HUD-ийн stage timing-той хамт харвал:
+
+- зөвхөн `frame age`/`source fps` муу, inference ms хэвийн → кабель/Wi-Fi
+  эсвэл DroidCam;
+- `detector`/`depth` ms өндөр → CPU/GPU, depth interval, загварын хэмжээ;
+- GPU→CPU fallback байвал exception текстийг харна.
+
+### 7. Одоогийн хязгаарлалт
+
+- Бүх iPhone/USB/DroidCam/GPU зам **UNVERIFIED**; MANUAL_CHECKS.md-ийн дарааллаар
+  бодит төхөөрөмж дээр шалгана.
+- DroidCam сервер usbmuxd-ээр хүрэхгүй бол path A ажиллахгүй; path B руу шилжинэ.
+- `iproxy` нь TCP proxy; video codec/FFmpeg-ийн decode хурд нь үлдэнэ.
+- GPU байхгүй эсвэл OpenVINO плагид ачаалагдахгүй бол CPU fallback; шалтгаан
+  status bar/HUD/log-д хадгалагдана.
