@@ -27,6 +27,7 @@ assets/samples/*
 !assets/docs/**
 
 # iOS / Swift package build products (do not commit model binaries)
+.venv-ios/
 .build/
 .swiftpm/
 DerivedData/
