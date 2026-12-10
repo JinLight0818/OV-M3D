@@ -19,6 +19,10 @@ were not reset or amended.
 | `0bdd9de` | `chore: ignore the model export virtualenv` |
 | `88dc84a` | `docs(agent): refresh iPhone commit log` |
 | `db2c1fc` | `docs(agent): refine final verification notes` |
+| `4bcf58f` | `build(ios): pin minimal Swift concurrency checking` |
+| `a7ad575` | `fix(ios): harden depth validation and photo sharing` |
+| `6a7f496` | `docs(ui): clarify calibration distance origin` |
+| `6b2be68` | `refactor(ios): remove unused image and depth helpers` |
 
 The partial `.gitignore` commits include only the iOS additions; pre-existing
 desktop `.gitignore` edits remain unstaged in the working tree. Other unstaged
