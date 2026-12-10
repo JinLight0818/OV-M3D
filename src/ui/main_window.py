@@ -651,9 +651,7 @@ class MainWindow(QMainWindow):
         self._capture_ms = max(0.0, float(job.capture_ms))
         self._source_fps = float(job.source_fps or self.fps or 0.0)
         self._frame_age_ms = max(0.0, (now - float(job.captured_at)) * 1000.0)
-        self._end_to_end_ms = self._frame_age_ms
         self._timing_series["capture"].add(self._capture_ms)
-        self._timing_series["end_to_end"].add(self._end_to_end_ms)
         height, width = self.current_frame.shape[:2]
         self._load_profile(width, height)
         if job.frame.discontinuity:
@@ -685,6 +683,8 @@ class MainWindow(QMainWindow):
         self._depth_device = result.device
         self._timing_series["depth"].add(result.latency_ms)
         self._refresh_measurements()
+        self._record_end_to_end(result.job)
+        self._update_performance_hud()
 
     def _on_detections(self, result):
         if (result.generation != self.generation.current()
@@ -703,9 +703,12 @@ class MainWindow(QMainWindow):
             self.selected_track_id = None
             self.controls.set_objects(self.objects)
             self._update_scene()
+            self._record_end_to_end(result.job)
             self._update_performance_hud()
         else:
             self._refresh_measurements()
+            self._record_end_to_end(result.job)
+            self._update_performance_hud()
 
     def _on_prompts_updated(self, words):
         self.controls.set_status(f"Prompt: {', '.join(words)}")
@@ -1071,6 +1074,14 @@ class MainWindow(QMainWindow):
             if float(det.confidence) >= float(minimum_confidence)
         ]
 
+    def _record_end_to_end(self, job):
+        if job is None:
+            return
+        self._end_to_end_ms = max(
+            0.0, (time.monotonic() - float(job.frame.captured_at)) * 1000.0
+        )
+        self._timing_series["end_to_end"].add(self._end_to_end_ms)
+
     def _refresh_measurements(self, reset_smoother=False, update_scene=True):
         if reset_smoother:
             self.smoother.reset()
@@ -1156,7 +1167,6 @@ class MainWindow(QMainWindow):
         if self.last_job is not None:
             self._frame_age_ms = max(
                 0.0, (time.monotonic() - float(self.last_job.captured_at)) * 1000.0)
-            self._end_to_end_ms = self._frame_age_ms
         fallback = " | ".join(
             reason for reason in (
                 self._detector_fallback_reason, self._depth_fallback_reason
