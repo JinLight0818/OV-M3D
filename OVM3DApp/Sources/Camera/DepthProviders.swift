@@ -185,10 +185,19 @@ final class CoreMLDepthProvider: DepthProvider {
     }
 
     private static func validateMetric(_ depth: DepthMap) throws {
-        let values = depth.values.filter { $0.isFinite && $0 > 0 }
-        guard !values.isEmpty else { throw DepthProviderError.notMetric }
-        let median = DepthMath.median(values) ?? 0
-        // A relative-depth model normally emits 0...1 or 0...255 without metres.
+        // The metric model emits metres. Sample rather than sorting the whole
+        // map every frame; a relative model normally emits 0...1 or 0...255.
+        let step = max(1, depth.values.count / 2_048)
+        var samples: [Float] = []
+        samples.reserveCapacity(depth.values.count / step + 1)
+        for index in stride(from: 0, to: depth.values.count, by: step) {
+            let value = depth.values[index]
+            if value.isFinite, value > 0 {
+                samples.append(value)
+            }
+        }
+        guard !samples.isEmpty else { throw DepthProviderError.notMetric }
+        let median = DepthMath.median(samples) ?? 0
         guard median.isFinite, median > 0.01, median < 100 else {
             throw DepthProviderError.notMetric
         }

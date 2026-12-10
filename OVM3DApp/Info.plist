@@ -24,6 +24,8 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>OV-M3D-ийн агшны PNG зургийг Photos санд хадгалах зөвшөөрөл.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>OV-M3D нь камерын дүрс ба гүний мэдээлэл ашиглан объектын орон зайн хэмжээг тооцоолно. Зураг, гүний өгөгдөл зөвхөн төхөөрөмж дээр боловсруулагдана.</string>
 	<key>UIApplicationSceneManifest</key>

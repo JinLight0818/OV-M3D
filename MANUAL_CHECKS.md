@@ -131,6 +131,8 @@ Linux дээр `swift test` ажиллана. Доорх зүйлсийг Mac б
 - [ ] PNG дээрх box, label, A→B зураас нь апп дэлгэцтэй таарна.
       `// VERIFY-ON-MAC` — `ImageRenderer` + `ARSCNView.snapshot` composite.
 - [ ] Share sheet-ээр JSON/CSV/PNG-г Files руу хуулж, дахин нээж болно.
+      PNG-г Photos руу хадгалах үед `NSPhotoLibraryAddUsageDescription` зөв
+      асууна.
 - [ ] "Сессиа" нь бүх хадгалсан агшныг `session-*.json` болгож экспортлоно;
       `schema_version`, `calibration_scale` (эсвэл null) агуулна.
 - [ ] 200-аас олон snapshot хадгалахад санах ой хэтрэхгүй (session snapshots
