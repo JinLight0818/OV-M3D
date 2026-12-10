@@ -420,13 +420,13 @@ struct CalibrationSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(prompt.purpose == .monocularTape
-                         ? "Монокуляр гүний коэффициентийг туузаар хэмжсэн зайд тохируулна. 2–3 цэгээр хэмжих нь илүү тогтвортой."
-                         : "LiDAR-ийн заалтыг туузаар шалгана. Энэ нь зөвхөн шалгалт бөгөөд коэффициент хадгалахгүй.")
+                         ? "Монокуляр гүний коэффициентийг камерын линзээс дэлгэцийн төвд ойрхон цэг хүртэл туузаар хэмжсэн зайд тохируулна. 2–3 цэгээр хэмжих нь илүү тогтвортой."
+                         : "LiDAR-ийн заалтыг камерын линзээс дэлгэцийн төвд ойрхон цэг хүртэлх туузаар хэмжсэн зайтай харьцуулна. Энэ нь зөвхөн шалгалт бөгөөд коэффициент хадгалахгүй.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
 
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Таамагласан гүн")
+                        Text("Таамагласан гүн (Z)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Text(MongolianLabels.meters(prompt.predictedDepthM))
