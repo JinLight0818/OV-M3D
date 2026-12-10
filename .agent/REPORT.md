@@ -34,8 +34,9 @@ Mac дээрх эхний алхмууд болон бүх эргэлзээтэ�
   `mn.ovm3d.app`, камерын монгол тайлбар, portrait/landscape ориентац байна.
 
 Linux дээр Swift 6.1.2-ыг `~/.local/swift`-д гараар суулгасан (sudo боломжгүй
-байсан). Ubuntu 26.04-ийн libxml2-той нийцүүлэх local symlink, `swift` wrapper
-ашигласан. Ердийн Mac/Linux дээр стандарт `swift test` хангалттай.
+байсан). Ubuntu 26.04-ийн libxml2/ICU-тэй нийцүүлэх хувилбарын сан болон
+`swift` wrapper ашигласан. Ердийн Mac/Linux дээр стандарт `swift test`
+хангалттай.
 
 ## Юу compile/ажиллаагүй (Mac-only)
 

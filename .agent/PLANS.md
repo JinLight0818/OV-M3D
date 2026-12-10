@@ -28,8 +28,8 @@ modified.
   throttle, interruptions, permission denial, Mongolian messages.
 - [x] **M4 Detection (logic Linux-tested; adapter Mac-only).** Vision
   `VNCoreMLRequest`, YOLO-World export script, class list sidecar, letterbox,
-  raw/split padded confidence/coordinates decoding, auto normalized/pixel handling,
-  class-aware NMS, class filtering. `scripts/export_coreml.py`,
+  raw/split confidence-coordinate and padded-class decoding, auto
+  normalized/pixel handling, class-aware NMS, class filtering. `scripts/export_coreml.py`,
   `scripts/fetch_models.sh`.
 - [x] **M5 UI (Mac-only source).** SwiftUI camera, overlay boxes/labels/track id,
   XYZ/distance/visible size, pair lines, modes Объект/Шугаман/Хоёулаа, A→B ruler
@@ -54,14 +54,14 @@ modified.
 - `swift` and `xcodebuild` were absent. Passwordless sudo is unavailable, so
   Swift 6.1.2 was installed under `/home/jinlight/.local/swift`. Ubuntu 26.04
   ships libxml2.so.16 while the Ubuntu 24.04 toolchain expects libxml2.so.2;
-  a local compatibility symlink was used. A wrapper at
+  local libxml2/ICU compatibility libraries were used. A wrapper at
   `/home/jinlight/.local/bin/swift` makes plain `swift test` work.
 - The Python object sampler does not enforce the valid-ratio rule described for
   the iPhone app. The Swift port follows the explicit iPhone spec: 0.05…20 m and
   valid ratio >= 0.5.
 - Current Ultralytics Core ML exports can emit two arrays (`confidence`,
   `coordinates`) rather than a single raw tensor, and class scores may be padded
-  to 80. The core decoder was extended and tested for both layouts.
+  to 80. The core decoder was extended and tested for raw, split and padded class layouts.
 - Apple's official `DepthAnythingV2SmallF16` Core ML model is **relative**
   depth. It cannot supply metric XYZ with only a scalar calibration. The app
   therefore targets `Depth-Anything-V2-Metric-Indoor-Small-hf` exported by this
@@ -93,7 +93,7 @@ modified.
 - Use `LatestMailbox` and a serial background queue; ARSession delegate callbacks
   only enqueue. Main thread never runs inference, depth processing or file
   writes. PNG capture itself is main-thread because ARSCNView snapshot is
-  view-bound; encoding/writing happens off-main for JSON/CSV.
+  view-bound; PNG encoding and all file writes happen off-main.
 
 ## Outcomes & Retrospective
 
@@ -126,7 +126,7 @@ The Linux-testable core is complete and covers all numerical rules that can be
 separated from Apple frameworks. The main remaining risk is not the maths but
 device-side integration: camera orientation mapping, ARSCNView's actual aspect
 fill, and the exact Core ML detector tensor layout produced by the user's
-Ultralytics version. The app supports both known output layouts and logs a clear
+Ultralytics version. The app supports raw, split and padded output layouts and logs a clear
 Mongolian error, but a Mac must confirm it. A second Mac step is the depth model
 export because the metric checkpoint is required for meaningful calibration.
 
