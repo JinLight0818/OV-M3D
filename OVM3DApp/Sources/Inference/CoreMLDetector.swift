@@ -181,18 +181,39 @@ final class CoreMLDetector {
         tensor: ModelTensor,
         classCount: Int
     ) -> YOLOCoordinateSpace {
-        let channels = 4 + classCount
+        let requiredChannels = 4 + classCount
         let shape = tensor.shape
         guard shape.count >= 2 else { return .inputPixels }
         let last = shape[shape.count - 1]
-        let anchors: Int
-        let channelsLast = last == channels
-        if channelsLast {
-            anchors = shape[shape.count - 2]
+        let secondLast = shape[shape.count - 2]
+        let channelsLast: Bool
+        let channels: Int
+        if last == requiredChannels {
+            channelsLast = true
+            channels = last
+        } else if secondLast == requiredChannels {
+            channelsLast = false
+            channels = secondLast
+        } else if last >= requiredChannels, secondLast > last {
+            channelsLast = true
+            channels = last
+        } else if secondLast >= requiredChannels, last > secondLast {
+            channelsLast = false
+            channels = secondLast
+        } else if last < requiredChannels, secondLast >= requiredChannels {
+            channelsLast = false
+            channels = secondLast
+        } else if secondLast < requiredChannels, last >= requiredChannels {
+            channelsLast = true
+            channels = last
         } else {
-            anchors = last
+            return .inputPixels
         }
-        guard anchors > 0 else { return .inputPixels }
+        let anchors = channelsLast ? secondLast : last
+        guard channels >= requiredChannels, anchors > 0,
+              anchors * channels == tensor.values.count else {
+            return .inputPixels
+        }
         let sampleCount = min(anchors, 128)
         var maximum = 0.0
         for anchor in 0..<sampleCount {

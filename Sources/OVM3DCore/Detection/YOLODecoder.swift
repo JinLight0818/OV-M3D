@@ -121,7 +121,7 @@ public enum YOLODecoder {
               options.iouThreshold <= 1 else {
             throw YOLODecodeError.invalidOptions
         }
-        let channels = 4 + classNames.count
+        let requiredChannels = 4 + classNames.count
         let shape = tensor.shape
         guard shape.count == 2 || shape.count == 3 else {
             throw YOLODecodeError.invalidShape
@@ -129,15 +129,33 @@ public enum YOLODecoder {
         let last = shape[shape.count - 1]
         let secondLast = shape[shape.count - 2]
         let channelsLast: Bool
-        if last == channels, secondLast != channels {
+        let channels: Int
+        if last == requiredChannels {
             channelsLast = true
-        } else if secondLast == channels {
+            channels = last
+        } else if secondLast == requiredChannels {
             channelsLast = false
+            channels = secondLast
+        } else if last >= requiredChannels, secondLast > last {
+            // Recent exporters may pad class scores to a multiple of 80.
+            channelsLast = true
+            channels = last
+        } else if secondLast >= requiredChannels, last > secondLast {
+            channelsLast = false
+            channels = secondLast
+        } else if last < requiredChannels, secondLast >= requiredChannels {
+            channelsLast = false
+            channels = secondLast
+        } else if secondLast < requiredChannels, last >= requiredChannels {
+            channelsLast = true
+            channels = last
         } else {
             throw YOLODecodeError.classCountMismatch
         }
         let anchors = channelsLast ? secondLast : last
-        guard anchors > 0, anchors * channels == tensor.values.count else {
+        guard channels >= requiredChannels,
+              anchors > 0,
+              anchors * channels == tensor.values.count else {
             throw YOLODecodeError.invalidShape
         }
 

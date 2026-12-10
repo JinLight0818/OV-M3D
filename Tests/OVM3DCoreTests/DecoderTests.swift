@@ -319,6 +319,47 @@ final class DecoderTests: XCTestCase {
         XCTAssertEqual(detections.map(\.label), ["cup", "phone"])
     }
 
+    func testPaddedClassChannelsAreAcceptedForSingleRawTensor() throws {
+        let classCount = 2
+        let channels = 84
+        let anchors = 3
+        var values = [Float](repeating: 0, count: channels * anchors)
+        func set(_ channel: Int, _ anchor: Int, _ value: Float) {
+            values[channel * anchors + anchor] = value
+        }
+        let boxes: [(Float, Float, Float, Float)] = [
+            (320, 320, 100, 50),
+            (100, 100, 20, 20),
+            (500, 500, 10, 10),
+        ]
+        for (anchor, box) in boxes.enumerated() {
+            set(0, anchor, box.0)
+            set(1, anchor, box.1)
+            set(2, anchor, box.2)
+            set(3, anchor, box.3)
+        }
+        set(4, 0, 0.9)
+        set(4, 1, 0.1)
+        set(4, 2, 0.0)
+        set(5, 0, 0.1)
+        set(5, 1, 0.8)
+        set(5, 2, 0.0)
+        let input = try tensor(shape: [1, channels, anchors], values: values)
+        let letterbox = try LetterboxTransform(
+            imageSize: PixelSize(width: 640, height: 640),
+            inputSize: PixelSize(width: 640, height: 640)
+        )
+        let detections = try YOLODecoder.decode(
+            tensor: input,
+            classNames: ["cup", "phone"],
+            letterbox: letterbox,
+            options: YOLODecodingOptions(confidenceThreshold: 0.25)
+        )
+        XCTAssertEqual(detections.count, 2)
+        XCTAssertEqual(detections.map(\.label), ["cup", "phone"])
+        XCTAssertEqual(detections[0].box, BoundingBox(x1: 270, y1: 295, x2: 370, y2: 345))
+    }
+
     func testInvalidShapeTensorCannotBeCreated() {
         XCTAssertThrowsError(try ModelTensor(shape: [1, 5], values: [1, 2, 3, 4]))
         XCTAssertThrowsError(try ModelTensor(shape: [0, 5], values: []))
