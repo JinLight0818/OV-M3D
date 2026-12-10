@@ -314,6 +314,7 @@ final class MeasurementPipeline: NSObject, ARSessionDelegate {
     func session(_ session: ARSession, didFailWithError error: Error) {
         let message = "ARKit алдаа: \(error.localizedDescription)"
         DispatchQueue.main.async { [weak self] in
+            self?.hasStarted = false
             self?.onStatus?(.failed(message))
         }
     }

@@ -141,7 +141,7 @@ final class CoreMLDetector {
                 classNames: classNames,
                 letterbox: letterbox,
                 options: options
-            ) {
+            ), !detections.isEmpty {
                 return detections.map(Self.input)
             }
         }

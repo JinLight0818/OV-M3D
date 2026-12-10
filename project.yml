@@ -15,15 +15,23 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: OVM3DApp/Sources
-      - path: OVM3DApp/Resources/Models/OVM3DDetector.mlmodelc
-        optional: true
-        buildPhase: resources
-      - path: OVM3DApp/Resources/Models/OVM3DDetector.labels.json
-        optional: true
-        buildPhase: resources
-      - path: OVM3DApp/Resources/Models/DepthAnythingV2MetricIndoorSmall.mlmodelc
-        optional: true
-        buildPhase: resources
+    postBuildScripts:
+      - name: Copy Core ML models
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          MODELS="${SRCROOT}/OVM3DApp/Resources/Models"
+          DEST="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"
+          mkdir -p "${DEST}"
+          for name in OVM3DDetector DepthAnythingV2MetricIndoorSmall; do
+            if [ -d "${MODELS}/${name}.mlmodelc" ]; then
+              rm -rf "${DEST}/${name}.mlmodelc"
+              cp -R "${MODELS}/${name}.mlmodelc" "${DEST}/"
+            fi
+          done
+          if [ -f "${MODELS}/OVM3DDetector.labels.json" ]; then
+            cp "${MODELS}/OVM3DDetector.labels.json" "${DEST}/"
+          fi
     dependencies:
       - package: OVM3DCore
         product: OVM3DCore
@@ -43,6 +51,7 @@ targets:
         SUPPORTS_MACCATALYST: NO
         ENABLE_PREVIEWS: YES
         SWIFT_EMIT_LOC_STRINGS: YES
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
 schemes:
   OVM3D:
     build:

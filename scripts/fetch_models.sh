@@ -46,5 +46,5 @@ done
 find "$MODELS" -maxdepth 1 -type f -name '*.labels.json' -print
 du -sh "$MODELS"/*.mlmodelc 2>/dev/null || true
 echo
-echo "Загварууд бэлэн. Дараа нь: xcodegen generate"
+echo "Загварууд бэлэн. xcodegen generate-ийг нэг удаа ажиллуулна."
 echo "Загварын файлуудыг git-д commit хийхгүй (50 MB-аас том)."

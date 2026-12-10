@@ -464,7 +464,6 @@ final class AppModel: ObservableObject {
             mode: mode,
             showDepthPreview: showDepthPreview
         )
-        let png = image?.pngData()
         let directory = AppDirectories.documents
         let stem = SnapshotWriter.filenameTimestamp(Date())
             + "-"
@@ -472,6 +471,7 @@ final class AppModel: ObservableObject {
 
         Task.detached(priority: .userInitiated) {
             do {
+                let png = image?.pngData()
                 let writer = SnapshotWriter(directory: directory)
                 let files = try writer.write(record: record, stem: stem)
                 var urls: [URL] = [files.jsonURL]

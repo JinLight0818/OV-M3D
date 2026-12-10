@@ -123,18 +123,19 @@ final class CoreMLDepthProvider: DepthProvider {
         let configuration = MLModelConfiguration()
         configuration.computeUnits = .all
         // VERIFY-ON-MAC: the compiled model is the metric indoor Small export.
-        model = try MLModel(contentsOf: url, configuration: configuration)
-        guard let input = model.modelDescription.inputDescriptionsByName.first(where: {
+        let loadedModel = try MLModel(contentsOf: url, configuration: configuration)
+        guard let input = loadedModel.modelDescription.inputDescriptionsByName.first(where: {
             $0.value.type == .image
         }), let imageConstraint = input.value.imageConstraint else {
             throw DepthProviderError.unsupportedInput
         }
+        model = loadedModel
         inputName = input.key
         inputSize = PixelSize(
             width: imageConstraint.pixelsWide,
             height: imageConstraint.pixelsHigh
         )
-        outputNames = Array(model.modelDescription.outputDescriptionsByName.keys)
+        outputNames = Array(loadedModel.modelDescription.outputDescriptionsByName.keys)
     }
 
     private static func modelURL(in bundle: Bundle) -> URL? {

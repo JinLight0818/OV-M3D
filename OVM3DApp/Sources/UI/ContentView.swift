@@ -132,7 +132,7 @@ struct ContentView: View {
                         color: frame.depthSource == .lidar ? .green : .orange
                     )
                     chip(
-                        text: model.calibrated ? "Калибровк OK" : "Калибровкгүй",
+                        text: model.calibrated ? "Калибровк бэлэн" : "Калибровкгүй",
                         color: model.calibrated ? .green : .orange
                     )
                     chip(text: "Халалт: \(model.thermalStateText)", color: .white)
