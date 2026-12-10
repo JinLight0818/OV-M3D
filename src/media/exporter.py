@@ -1,11 +1,11 @@
 """Агшин, хэмжилт, CSV/JSON ба MP4 бичлэгийг атомикаар хадгална."""
 
 import csv
-from datetime import datetime, timezone
 import json
+from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
-from collections.abc import Mapping
 
 import cv2
 import numpy as np
@@ -70,7 +70,7 @@ def build_snapshot_record(*, source="", mode="mono", frame_index=0,
     width, height = image_size
     return {
         "schema_version": SCHEMA_VERSION,
-        "timestamp_utc": timestamp_utc or datetime.now(timezone.utc).isoformat(),
+        "timestamp_utc": timestamp_utc or datetime.now(UTC).isoformat(),
         "source": str(source),
         "mode": str(mode),
         "frame_index": int(frame_index),

@@ -1,8 +1,8 @@
 """Manifest, downloader, range/HTML validation, demo generator тестүүд."""
 
 import json
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cv2
 import numpy as np

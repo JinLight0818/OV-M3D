@@ -14,6 +14,8 @@ detector:
   onnx_path: models/detector.onnx
   image_size: 640
   confidence: 0.1
+  # Detector руу өгөхөөс өмнө кадрыг жижигрүүлэх (1.0 = идэвхгүй).
+  downscale: 1.0
 depth:
   backend: openvino
   device: GPU
@@ -22,7 +24,8 @@ depth:
   onnx_path: models/depth.onnx
   input_height: 392
   input_width: 518
-  depth_every_n_frames: 2
+  # CPU дээр 4–6 илүү тогтвортой; GPU дээр 1–2 байж болно.
+  depth_every_n_frames: 4
   # Камерын профайлын depth_scale байхгүй үед хэрэглэх коэффициент.
   depth_scale: 1.0
   # Ижил өргөнд дүйцүүлсэн жишиг фокусыг хэмжилтээр тогтоосны дараа оруулна.
@@ -52,3 +55,6 @@ fusion:
   min_spread_m: 0.05
 proximity_warning_m: 0.30
 bev_range_m: 4.0
+performance:
+  # Идэвхгүй бол зөвхөн detector ажиллаж, гүн/хэмжилт зогсоно.
+  measurement_enabled: true

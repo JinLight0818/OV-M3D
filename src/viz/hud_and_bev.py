@@ -31,7 +31,7 @@ def place_labels(draw, annotations, width, height):
         h = len(lines) * 17 + 4
         x = max(0, min(width - w, int(anchor[0])))
         preferred = max(0, min(height - h, int(anchor[1]) - h))
-        candidates = sorted(set([preferred, *range(0, max(1, height - h), 5)]),
+        candidates = sorted({preferred, *range(0, max(1, height - h), 5)},
                             key=lambda y: abs(y - preferred))
         for y in candidates:
             if all(x >= right or x+w <= left or y >= bottom or y+h <= top
@@ -66,17 +66,30 @@ def render_frame(frame, k, objects, pairs, threshold):
         x1, y1, x2, y2 = box
         center = ((x1 + x2) / 2, (y1 + y2) / 2)
         centers[obj["track_id"]] = center
+        xyz_values = obj.get("xyz_m")
+        measured = (
+            isinstance(xyz_values, (list, tuple)) and len(xyz_values) >= 3
+            and all(isinstance(value, (int, float)) and np.isfinite(value)
+                    for value in xyz_values[:3])
+            and obj.get("distance_m") is not None
+        )
+        draw.rectangle(box, outline="#70ffe4", width=2)
+        if not measured:
+            annotations.append(((x1, y1), [
+                f"#{obj['track_id']} {obj['label']}",
+                "хэмжилт идэвхгүй (гүнгүй)",
+            ], "#baffee"))
+            continue
         # Арын хүрээний зузаан нь зөвхөн дүрслэлийн зориулалттай.
-        z = obj["xyz_m"][2]
+        z = float(xyz_values[2])
         ratio = z / (z + 0.1)
         back = [(k.cx + (x - k.cx) * ratio, k.cy + (y - k.cy) * ratio)
                 for x, y in [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]]
         draw.polygon(back, outline="#63c7bc", width=1)
         for near, far in zip([(x1, y1), (x2, y1), (x2, y2), (x1, y2)], back):
             draw.line([near, far], fill="#63c7bc")
-        draw.rectangle(box, outline="#70ffe4", width=2)
         title = f"#{obj['track_id']} {obj['label']}  {obj['distance_m']:.2f} м"
-        xyz = ", ".join(f"{v:.2f}" for v in obj["xyz_m"])
+        xyz = ", ".join(f"{v:.2f}" for v in xyz_values)
         annotations.append(((x1, y1), [title, f"({xyz}) м",
                             f"{obj['width_cm']:.1f} × {obj['height_cm']:.1f} см"], "#baffee"))
     for pair in pairs:
@@ -113,7 +126,12 @@ def render_sidebar(depth, k, objects, mode, fps, device, limit):
         draw.line([(origin[0] + slope * z * scale, y) for slope in slopes], fill="#3c5a65")
         label(draw, (5, y - 9), f"{z} м", size=11)
     for obj in objects:
-        x, _, z = obj["xyz_m"]
+        xyz = obj.get("xyz_m")
+        if not isinstance(xyz, (list, tuple)) or len(xyz) < 3:
+            continue
+        x, _, z = xyz[:3]
+        if not (np.isfinite(x) and np.isfinite(z)):
+            continue
         px, py = origin[0] + x * scale, origin[1] - z * scale
         if z <= limit and 0 <= px < side:
             draw.ellipse((px - 3, py - 3, px + 3, py + 3), fill="#70ffe4")
@@ -142,7 +160,12 @@ def render_bev(k, objects, mode, fps, device, limit, image_width, size=(240, 200
                   fill="#3c5a65")
         label(draw, (3, y - 8), f"{z} м", size=9)
     for obj in objects:
-        x, _, z = obj["xyz_m"]
+        xyz = obj.get("xyz_m")
+        if not isinstance(xyz, (list, tuple)) or len(xyz) < 3:
+            continue
+        x, _, z = xyz[:3]
+        if not (np.isfinite(x) and np.isfinite(z)):
+            continue
         px, py = origin[0] + x * scale, origin[1] - z * scale
         if z <= limit and 0 <= px < width:
             draw.ellipse((px - 2, py - 2, px + 2, py + 2), fill="#70ffe4")

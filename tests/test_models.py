@@ -1,8 +1,8 @@
 """Жин татахгүйгээр кадр алгасалт, ангилал солилт ба төхөөрөмжийн шилжилтийг шалгана."""
 
+import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
-import sys
 
 import numpy as np
 import pytest
@@ -140,6 +140,8 @@ def test_gpu_fallback(monkeypatch, tmp_path, caplog, failure):
     assert attempted == ["GPU", "CPU"]
     assert runtime.device == "CPU"
     assert changes == ["CPU"]
+    assert runtime.fallback_reason
+    assert ("эрх хүрэхгүй" if failure == "compile" else "төхөөрөмж салсан") in runtime.fallback_reason
     assert ("эрх хүрэхгүй" if failure == "compile" else "төхөөрөмж салсан") in caplog.text
 
 
@@ -243,3 +245,37 @@ def test_untracked_detect_and_reset(detector_setup):
     calls = tracker.reset.call_count
     model.reset()
     assert tracker.reset.call_count == calls + 1
+
+
+def test_detector_downscale_preserves_original_box_and_validates(detector_setup):
+    config, runtime, _tracker, _, _ = detector_setup
+    model = detector.Detector(config)
+    model.set_downscale(0.5)
+    frame = np.zeros((32, 64, 3), np.uint8)
+    runtime.return_value = np.zeros((1, 6, 20), dtype=np.float32)
+    runtime.return_value[0, :, 5] = [32, 32, 16, 12, 0.95, 0.85]
+    tracks = model.detect(frame, track=False)
+    assert len(tracks) == 1
+    assert tracks[0].box == (24, 10, 40, 22)
+    for value in (0, 0.1, 1.1, "x"):
+        with pytest.raises(ValueError):
+            model.set_downscale(value)
+
+
+def test_depth_frame_interval_setter(monkeypatch):
+    runtime = Mock(shape=(1, 3, 28, 42))
+    runtime.return_value = np.full((1, 28, 42), 2., dtype=np.float32)
+    monkeypatch.setattr(depth_estimator, "Runtime", lambda config: runtime)
+    model = depth_estimator.DepthEstimator({
+        "backend": "openvino", "input_height": 28, "input_width": 42,
+        "depth_every_n_frames": 2,
+    })
+    frame = np.zeros((30, 80, 3), np.uint8)
+    first = model.estimate_raw(frame, 0)
+    model.set_frame_interval(6)
+    assert model.every == 6
+    second = model.estimate_raw(frame, 1)
+    assert second is not first
+    for value in (0, 11, True, "x"):
+        with pytest.raises(ValueError):
+            model.set_frame_interval(value)

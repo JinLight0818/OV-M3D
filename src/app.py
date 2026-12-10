@@ -1,19 +1,19 @@
 """Объект илрүүлж, камерын координатаар байрлал, зай, хэмжээг харуулна."""
 
+import json
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from itertools import combinations
-import json
 from pathlib import Path
-import time
 from uuid import uuid4
 
 import cv2
 import yaml
 
-from src.cli import ArgumentParser
 from src.calibration.camera_calibrate import rectification
+from src.cli import ArgumentParser
 from src.geometry.spatial_3d import TrackSmoother, distance_3d, measure_object
 from src.models.depth_estimator import DepthEstimator
 from src.models.detector import Detector
@@ -53,11 +53,11 @@ def measure(detections, depth, k, smoothing, sampling):
         track_id = int(det.track_id)
         m = smoothing.update(track_id, value)
         measurements[track_id] = m
-        objects.append(dict(track_id=track_id, label=det.label, confidence=float(det.confidence),
-                            box=list(map(float, det.box)), xyz_m=[m.x, m.y, m.z],
-                            distance_m=m.distance_m, width_cm=m.width_cm, height_cm=m.height_cm))
+        objects.append({"track_id": track_id, "label": det.label, "confidence": float(det.confidence),
+                            "box": list(map(float, det.box)), "xyz_m": [m.x, m.y, m.z],
+                            "distance_m": m.distance_m, "width_cm": m.width_cm, "height_cm": m.height_cm})
     smoothing.retain([d.track_id for d in detections])
-    pairs = [dict(ids=[a, b], distance_m=distance_3d(measurements[a], measurements[b]))
+    pairs = [{"ids": [a, b], "distance_m": distance_3d(measurements[a], measurements[b])}
              for a, b in combinations(measurements, 2)]
     return objects, pairs
 
@@ -98,7 +98,7 @@ def run(config, source):
             start = time.monotonic()
             ok, frame = capture.read()
             captured = time.monotonic()
-            stamp = datetime.now(timezone.utc).isoformat()
+            stamp = datetime.now(UTC).isoformat()
             if not ok:
                 if index == 0:
                     raise ValueError("Эхний кадрыг уншиж чадсангүй.")
@@ -145,19 +145,19 @@ def run(config, source):
                 except (ValueError, OSError, RuntimeError, EOFError) as exc:
                     print(f"Ангилал солих хүсэлт биелсэнгүй. {exc}")
             if key in (ord("s"), ord("S")):
-                record = dict(timestamp_utc=stamp, source=source, mode=mode, frame_index=index,
-                              objects=objects, pairs=pairs, calibrated=intrinsics.get("calibrated", False),
-                              intrinsics=dict(fx=k.fx, fy=k.fy, cx=k.cx, cy=k.cy),
-                              image_size=[w, h], prompts=list(detector.prompts),
-                              depth_device=estimator.device, detector_device=detector.device,
-                              depth_frame_index=estimator.last_frame_index,
-                              sensor=packet.sensor if packet else None,
-                              tof_seq=packet.seq if packet else None,
-                              tof_age_ms=(captured - packet.received_at) * 1000 if packet else None,
-                              tof_status=list(packet.status) if packet else None,
-                              depth_every_n_frames=config["depth"]["depth_every_n_frames"],
-                              scale=fusion.scale if mode == "fusion" else 1.0,
-                              shift_m=fusion.shift if mode == "fusion" else 0.0)
+                record = {"timestamp_utc": stamp, "source": source, "mode": mode, "frame_index": index,
+                              "objects": objects, "pairs": pairs, "calibrated": intrinsics.get("calibrated", False),
+                              "intrinsics": {"fx": k.fx, "fy": k.fy, "cx": k.cx, "cy": k.cy},
+                              "image_size": [w, h], "prompts": list(detector.prompts),
+                              "depth_device": estimator.device, "detector_device": detector.device,
+                              "depth_frame_index": estimator.last_frame_index,
+                              "sensor": packet.sensor if packet else None,
+                              "tof_seq": packet.seq if packet else None,
+                              "tof_age_ms": (captured - packet.received_at) * 1000 if packet else None,
+                              "tof_status": list(packet.status) if packet else None,
+                              "depth_every_n_frames": config["depth"]["depth_every_n_frames"],
+                              "scale": fusion.scale if mode == "fusion" else 1.0,
+                              "shift_m": fusion.shift if mode == "fusion" else 0.0}
                 save_snapshot(config["snapshot_dir"], screen, record)
             index += 1
 

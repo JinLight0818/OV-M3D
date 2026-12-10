@@ -19,10 +19,10 @@ def read_rows(path):
 
 def test_collect_and_evaluate(tmp_path, monkeypatch):
     shot = tmp_path / "агшин.json"
-    record = dict(mode="fusion", frame_index=17, objects=[
-        dict(track_id=1, label="cup", xyz_m=[0, 0, 2], distance_m=2, width_cm=8, height_cm=10),
-        dict(track_id=2, label="phone", xyz_m=[3, 0, 4], distance_m=5, width_cm=9, height_cm=11),
-    ])
+    record = {"mode": "fusion", "frame_index": 17, "objects": [
+        {"track_id": 1, "label": "cup", "xyz_m": [0, 0, 2], "distance_m": 2, "width_cm": 8, "height_cm": 10},
+        {"track_id": 2, "label": "phone", "xyz_m": [3, 0, 4], "distance_m": 5, "width_cm": 9, "height_cm": 11},
+    ]}
     shot.write_text(json.dumps(record), encoding="utf-8")
     output = tmp_path / "measurements.csv"
     args = Namespace(snapshot=shot, track_id=2, scene="баруун_1", distance_m=4.5,

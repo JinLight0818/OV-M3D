@@ -7,8 +7,8 @@ import time
 
 import cv2
 import numpy as np
-from PySide6.QtCore import Qt
 import pytest
+from PySide6.QtCore import Qt
 
 from src.media.exporter import (
     VideoRecorder,

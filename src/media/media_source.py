@@ -1,14 +1,14 @@
 """Зураг, видео, USB болон сүлжээний камерын нэгдсэн эх сурвалж."""
 
-from abc import ABC, abstractmethod
-from collections.abc import Mapping
-from dataclasses import dataclass
-from math import isfinite, radians, tan
-from pathlib import Path
-from random import uniform
 import sys
 import threading
 import time
+from abc import ABC, abstractmethod
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from math import isfinite, radians, tan
+from pathlib import Path
+from random import uniform
 from typing import ClassVar
 from urllib.parse import urlsplit, urlunsplit
 from zlib import crc32
@@ -67,6 +67,8 @@ class Frame:
     index: int
     timestamp_s: float
     discontinuity: bool = False
+    capture_ms: float = 0.0
+    captured_at: float = field(default_factory=time.monotonic)
 
 
 def _fallback_intrinsics(width: int, height: int, hfov_deg: float) -> CameraIntrinsics:
@@ -224,7 +226,7 @@ class MediaSource(ABC):
         """Одоогийн кадраас харьцангуй алхаж, discontinuity=True буцаана."""
         if isinstance(delta, bool) or not isinstance(delta, (int, np.integer)):
             raise ValueError("Алхам бүхэл тоо байна.")
-        base = self._current_index if self._current_index >= 0 else 0
+        base = max(self._current_index, 0)
         return self.seek(base + int(delta))
 
     def _require_open(self):
@@ -251,7 +253,8 @@ class MediaSource(ABC):
             (k.width, k.height), cv2.CV_16SC2,
         )
 
-    def _prepare(self, bgr, index: int, timestamp_s: float, discontinuity: bool) -> Frame:
+    def _prepare(self, bgr, index: int, timestamp_s: float, discontinuity: bool,
+                 *, capture_ms: float = 0.0, captured_at: float | None = None) -> Frame:
         self._require_open()
         if bgr.ndim != 3 or bgr.shape[2] != 3:
             raise MediaError("Кадр 3 сувагтай BGR байх ёстой.")
@@ -266,7 +269,11 @@ class MediaSource(ABC):
             self._maps = self._build_maps()
         if self.apply_undistort and self._maps is not None:
             bgr = cv2.remap(bgr, self._maps[0], self._maps[1], cv2.INTER_LINEAR)
-        return Frame(np.ascontiguousarray(bgr), index, float(timestamp_s), bool(discontinuity))
+        return Frame(
+            np.ascontiguousarray(bgr), index, float(timestamp_s), bool(discontinuity),
+            float(capture_ms),
+            time.monotonic() if captured_at is None else float(captured_at),
+        )
 
 
 class ImageSource(MediaSource):
@@ -346,7 +353,7 @@ class VideoSource(MediaSource):
         fps = capture.get(cv2.CAP_PROP_FPS)
         self.fps = float(fps) if isfinite(fps) and fps > 0 else 30.0
         count = capture.get(cv2.CAP_PROP_FRAME_COUNT)
-        self.frame_count = int(round(count)) if isfinite(count) and count > 0 else None
+        self.frame_count = round(count) if isfinite(count) and count > 0 else None
         self._capture = capture
 
     def _reopen(self):
@@ -396,7 +403,7 @@ class VideoSource(MediaSource):
             self._reopen()
         elif target > self._position:
             self._capture.set(cv2.CAP_PROP_POS_FRAMES, target)
-            actual = max(0, int(round(self._capture.get(cv2.CAP_PROP_POS_FRAMES))))
+            actual = max(0, round(self._capture.get(cv2.CAP_PROP_POS_FRAMES)))
             if actual > target:
                 self._reopen()
             else:
@@ -517,8 +524,10 @@ class CameraSource(MediaSource):
                     failures = 0
                     fingerprint = frozen_fingerprint
                     while not self._stream_stop.is_set():
+                        read_started = time.monotonic()
                         ok, frame = capture.read()
                         now = time.monotonic()
+                        read_ms = (now - read_started) * 1000.0
                         if self._stream_stop.is_set():
                             break
                         if not ok or frame is None or frame.ndim != 3 or frame.shape[2] != 3:
@@ -543,7 +552,9 @@ class CameraSource(MediaSource):
                         if frozen_fingerprint is None:
                             seq += 1
                             with self._stream_condition:
-                                self._stream_frame = (frame, seq, now - self._started_at)
+                                self._stream_frame = (
+                                    frame, seq, now - self._started_at, read_ms, now
+                                )
                                 self._stream_state = "live"
                                 self.fps = float(fps) if isfinite(fps) and fps > 0 else None
                                 self._stream_condition.notify_all()
@@ -573,10 +584,13 @@ class CameraSource(MediaSource):
             self._stream_frame = None
         if data is None:
             return None
-        frame, self._current_index, timestamp = data
+        frame, self._current_index, timestamp, capture_ms, captured_at = data
         resized = self._map_shape is not None and self._map_shape != frame.shape[:2]
-        return self._prepare(frame, self._current_index, timestamp,
-                             self._consume_discontinuity() or resized)
+        return self._prepare(
+            frame, self._current_index, timestamp,
+            self._consume_discontinuity() or resized,
+            capture_ms=capture_ms, captured_at=captured_at,
+        )
 
     def open(self):
         if self._opened:
@@ -590,14 +604,23 @@ class CameraSource(MediaSource):
                                                    name="ov-m3d-stream-reader")
             self._stream_thread.start()
             return
-        backend = cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY
+        if sys.platform == "win32":
+            backend = cv2.CAP_DSHOW
+        elif sys.platform.startswith("linux"):
+            backend = cv2.CAP_V4L2
+        else:
+            backend = cv2.CAP_ANY
         capture = cv2.VideoCapture(self.index, backend)
-        if not capture.isOpened() and backend != cv2.CAP_ANY:
+        if not capture.isOpened() and backend == cv2.CAP_DSHOW:
             capture.release()
             capture = cv2.VideoCapture(self.index)
         if not capture.isOpened():
             capture.release()
             raise MediaError(f"Камерыг нээж чадсангүй. index={self.index}")
+        if backend == cv2.CAP_V4L2:
+            # V4L2-д MJPG-г эхлээд хүсэхгүй бол ихэнх UVC камер YUYV-ээр
+            # bandwidth хэтрүүлж, frame rate унадаг.
+            capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
         if self.width is not None:
             capture.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
         if self.height is not None:

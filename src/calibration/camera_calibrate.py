@@ -110,10 +110,10 @@ def main():
     for pixels, rotation, offset in zip(images, rotations, offsets):
         predicted, _ = cv2.projectPoints(grid, rotation, offset, matrix, dist)
         errors.append(float(np.sqrt(np.mean(np.sum((pixels.reshape(-1, 2) - predicted.reshape(-1, 2)) ** 2, axis=1)))))
-    settings = dict(calibrated=True, width=size[0], height=size[1],
-                    fx=float(matrix[0, 0]), fy=float(matrix[1, 1]), cx=float(matrix[0, 2]),
-                    cy=float(matrix[1, 2]), distortion=dist.ravel().tolist(),
-                    rms_px=float(rms), per_view_rms_px=errors, square_mm=args.square_mm)
+    settings = {"calibrated": True, "width": size[0], "height": size[1],
+                    "fx": float(matrix[0, 0]), "fy": float(matrix[1, 1]), "cx": float(matrix[0, 2]),
+                    "cy": float(matrix[1, 2]), "distortion": dist.ravel().tolist(),
+                    "rms_px": float(rms), "per_view_rms_px": errors, "square_mm": args.square_mm}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(mode="w", dir=args.output.parent, delete=False) as tmp:
         yaml.safe_dump(settings, tmp, sort_keys=False)

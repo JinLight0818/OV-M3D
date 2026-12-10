@@ -1,8 +1,8 @@
 """Камерын гажилт зассан дүрс ба метрээр өгөгдсөн тэнхлэгийн гүнээс хэмжээс олно."""
 
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from math import ceil, floor, hypot, isfinite
-from typing import Iterable, Sequence
 
 import numpy as np
 
@@ -112,7 +112,7 @@ def sample_point_depth(depth: np.ndarray, u: float, v: float, radius: int = 3,
         raise ValueError("Хүчинтэй пикселийн харьцаа 0-1 хооронд байна.")
     u, v = _point((u, v), "Гүний")
     height, width = depth.shape
-    x, y = int(round(u)), int(round(v))
+    x, y = round(u), round(v)
     if not (0 <= x < width and 0 <= y < height):
         return None
     x0, x1 = max(0, x - radius), min(width, x + radius + 1)

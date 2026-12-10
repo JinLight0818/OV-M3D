@@ -9,7 +9,6 @@ from dataclasses import dataclass
 
 import numpy as np
 
-
 _MOTION = np.eye(8)
 _MOTION[:4, 4:] = np.eye(4)
 

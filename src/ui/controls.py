@@ -23,6 +23,12 @@ from PySide6.QtWidgets import (
 
 VISUAL_MODES = ("RGB + Overlay", "Depth Colormap", "Side-by-Side", "Alpha Blend")
 MEASUREMENT_MODES = ("Object", "Ruler", "Both")
+STREAM_PRESETS = (
+    ("wifi", "Wi-Fi (DroidCam)", "http://192.168.0.224:4747/video"),
+    ("usb", "iPhone USB (127.0.0.1:4747)", "http://127.0.0.1:4747/video"),
+    ("custom", "Custom", ""),
+)
+DETECTOR_DOWNSCALES = (("1.0×", 1.0), ("0.75×", 0.75), ("0.5×", 0.5))
 
 
 def _spin(minimum, maximum, value, step=0.1, decimals=2, suffix=""):
@@ -40,7 +46,9 @@ class ControlsPanel(QWidget):
     open_image_requested = Signal()
     open_video_requested = Signal()
     open_camera_requested = Signal()
+    camera_refresh_requested = Signal()
     connect_stream_requested = Signal()
+    stream_preset_changed = Signal(str)
     undistort_toggled = Signal(bool)
     play_pause_requested = Signal()
     step_back_requested = Signal()
@@ -64,6 +72,9 @@ class ControlsPanel(QWidget):
     measurement_mode_changed = Signal(str)
     ruler_undo_requested = Signal()
     ruler_clear_requested = Signal()
+    detector_downscale_changed = Signal(float)
+    depth_interval_changed = Signal(int)
+    measurement_disabled_changed = Signal(bool)
     object_selected = Signal(int)
     snapshot_requested = Signal()
     export_csv_requested = Signal()
@@ -109,8 +120,14 @@ class ControlsPanel(QWidget):
         self.open_camera_button.clicked.connect(self.open_camera_requested.emit)
 
         form = QFormLayout()
-        self.camera_index_spin = QSpinBox()
-        self.camera_index_spin.setRange(0, 9)
+        self.camera_combo = QComboBox()
+        self.camera_combo.setObjectName("cameraDeviceCombo")
+        self.camera_refresh_button = QPushButton("↻")
+        self.camera_refresh_button.setToolTip("Камерын жагсаалтыг дахин унших")
+        camera_row = QHBoxLayout()
+        camera_row.addWidget(self.camera_combo, 1)
+        camera_row.addWidget(self.camera_refresh_button)
+        form.addRow("Камер", camera_row)
         self.camera_width_spin = QSpinBox()
         self.camera_width_spin.setRange(0, 7680)
         self.camera_width_spin.setSpecialValueText("native")
@@ -119,15 +136,22 @@ class ControlsPanel(QWidget):
         self.camera_height_spin.setRange(0, 4320)
         self.camera_height_spin.setSpecialValueText("native")
         self.camera_height_spin.setValue(0)
-        form.addRow("Камерын дугаар", self.camera_index_spin)
         res = QHBoxLayout()
         res.addWidget(self.camera_width_spin)
         res.addWidget(QLabel("×"))
         res.addWidget(self.camera_height_spin)
         form.addRow("Нягтрал", res)
+        self.stream_preset_combo = QComboBox()
+        self.stream_preset_combo.setObjectName("streamPresetCombo")
+        for key, title, _url in STREAM_PRESETS:
+            self.stream_preset_combo.addItem(title, key)
+        form.addRow("Stream preset", self.stream_preset_combo)
         self.stream_url_edit = QLineEdit()
         self.stream_url_edit.setPlaceholderText("http://192.168.1.x:8080/video эсвэл rtsp://…")
         form.addRow("Stream URL", self.stream_url_edit)
+        self.camera_refresh_button.clicked.connect(self.camera_refresh_requested.emit)
+        self.stream_preset_combo.currentIndexChanged.connect(self._on_stream_preset)
+        self.stream_url_edit.textEdited.connect(self._on_stream_url_edited)
         self.connect_stream_button = QPushButton("Connect Stream")
         form.addRow("", self.connect_stream_button)
         self.connect_stream_button.clicked.connect(self.connect_stream_requested.emit)
@@ -342,12 +366,40 @@ class ControlsPanel(QWidget):
     def _performance_group(self):
         group = QGroupBox("Гүйцэтгэл")
         layout = QVBoxLayout(group)
+        form = QFormLayout()
+        self.depth_interval_spin = QSpinBox()
+        self.depth_interval_spin.setRange(1, 10)
+        self.depth_interval_spin.setValue(4)
+        self.depth_interval_spin.setToolTip(
+            "Хэдэн кадр тутамд гүн бодох вэ. CPU дээр 4–6 хурдан.")
+        form.addRow("Гүн алхам", self.depth_interval_spin)
+        self.detector_downscale_combo = QComboBox()
+        for title, value in DETECTOR_DOWNSCALES:
+            self.detector_downscale_combo.addItem(title, value)
+        self.detector_downscale_combo.setToolTip(
+            "Detector руу өгөхөөс өмнө кадрыг жижигрүүлэх. Моделийн оролт 640 хэвээр.")
+        form.addRow("Detector жижигрүүлэх", self.detector_downscale_combo)
+        self.measurement_disabled_checkbox = QCheckBox("Идэвхгүй хэмжилт")
+        self.measurement_disabled_checkbox.setToolTip(
+            "Зөвхөн detector ажиллуулж, гүн/хэмжилтийг зогсооно.")
+        form.addRow(self.measurement_disabled_checkbox)
+        layout.addLayout(form)
         self.device_label = QLabel("—")
         self.metric_label = QLabel("—")
+        self.timing_label = QLabel("Timing: capture — · detector — · depth — · measure — · render — · E2E —")
+        self.fallback_label = QLabel("")
         self.status_label = QLabel("Бэлэн")
-        for label in (self.device_label, self.metric_label, self.status_label):
+        for label in (self.device_label, self.metric_label, self.timing_label,
+                      self.fallback_label, self.status_label):
             label.setWordWrap(True)
             layout.addWidget(label)
+        self.fallback_label.setStyleSheet("color: #c97932;")
+        self.depth_interval_spin.valueChanged.connect(self.depth_interval_changed.emit)
+        self.detector_downscale_combo.currentIndexChanged.connect(
+            lambda _index: self.detector_downscale_changed.emit(
+                float(self.detector_downscale_combo.currentData())))
+        self.measurement_disabled_checkbox.toggled.connect(
+            self.measurement_disabled_changed.emit)
         return group
 
     # ---- helpers --------------------------------------------------------
@@ -380,6 +432,77 @@ class ControlsPanel(QWidget):
         item = self.objects_table.item(row, 0)
         if item is not None:
             self.object_selected.emit(int(item.data(Qt.UserRole)))
+
+    # ---- presets and devices -------------------------------------------
+    def _preset_url(self, key):
+        for preset_key, _title, url in STREAM_PRESETS:
+            if preset_key == key:
+                return url
+        return ""
+
+    def _on_stream_preset(self, _index):
+        key = str(self.stream_preset_combo.currentData() or "custom")
+        if key != "custom":
+            self.stream_url_edit.setText(self._preset_url(key))
+        self.stream_preset_changed.emit(key)
+
+    def _on_stream_url_edited(self, _text):
+        index = self.stream_preset_combo.findData("custom")
+        if index >= 0 and self.stream_preset_combo.currentIndex() != index:
+            self.stream_preset_combo.blockSignals(True)
+            self.stream_preset_combo.setCurrentIndex(index)
+            self.stream_preset_combo.blockSignals(False)
+            self.stream_preset_changed.emit("custom")
+
+    def stream_preset(self):
+        return str(self.stream_preset_combo.currentData() or "custom")
+
+    def set_stream_preset(self, key, *, fill_url=False):
+        index = self.stream_preset_combo.findData(str(key))
+        if index < 0:
+            index = self.stream_preset_combo.findData("custom")
+        self.stream_preset_combo.blockSignals(True)
+        self.stream_preset_combo.setCurrentIndex(index)
+        self.stream_preset_combo.blockSignals(False)
+        if fill_url and self.stream_preset_combo.currentData() != "custom":
+            self.stream_url_edit.setText(self._preset_url(self.stream_preset_combo.currentData()))
+
+    def set_camera_devices(self, devices, selected=None):
+        current = self.camera_index()
+        wanted = selected if selected is not None else current
+        self.camera_combo.blockSignals(True)
+        self.camera_combo.clear()
+        for device in devices:
+            self.camera_combo.addItem(device.label, int(device.index))
+        if self.camera_combo.count() == 0:
+            self.camera_combo.addItem("0: Камер 0", 0)
+        index = self.camera_combo.findData(int(wanted))
+        self.camera_combo.setCurrentIndex(max(index, 0))
+        self.camera_combo.blockSignals(False)
+
+    def camera_index(self):
+        data = self.camera_combo.currentData()
+        try:
+            return int(data)
+        except (TypeError, ValueError):
+            return 0
+
+    def set_depth_interval(self, value):
+        self.depth_interval_spin.blockSignals(True)
+        self.depth_interval_spin.setValue(int(value))
+        self.depth_interval_spin.blockSignals(False)
+
+    def set_detector_downscale(self, value):
+        index = self.detector_downscale_combo.findData(float(value))
+        index = max(index, 0)
+        self.detector_downscale_combo.blockSignals(True)
+        self.detector_downscale_combo.setCurrentIndex(index)
+        self.detector_downscale_combo.blockSignals(False)
+
+    def set_measurement_disabled(self, disabled):
+        self.measurement_disabled_checkbox.blockSignals(True)
+        self.measurement_disabled_checkbox.setChecked(bool(disabled))
+        self.measurement_disabled_checkbox.blockSignals(False)
 
     # ---- updates --------------------------------------------------------
     def set_stream_status(self, status):
@@ -507,8 +630,12 @@ class ControlsPanel(QWidget):
         for obj in objects:
             row = self.objects_table.rowCount()
             self.objects_table.insertRow(row)
-            values = (obj["track_id"], obj["label"], f"{obj['distance_m']:.2f}",
-                      f"{obj['width_cm']:.1f}", f"{obj['height_cm']:.1f}")
+            values = (
+                obj["track_id"], obj["label"],
+                "—" if obj.get("distance_m") is None else f"{obj['distance_m']:.2f}",
+                "—" if obj.get("width_cm") is None else f"{obj['width_cm']:.1f}",
+                "—" if obj.get("height_cm") is None else f"{obj['height_cm']:.1f}",
+            )
             for column, value in enumerate(values):
                 item = QTableWidgetItem(str(value))
                 if column == 0:
@@ -539,8 +666,14 @@ class ControlsPanel(QWidget):
         self.device_label.setText(f"Гүний төхөөрөмж: {device}")
 
     def set_performance(self, detector_ms, depth_ms, fps, device, frame_index,
-                        depth_index, dropped=0, measurement_index=None):
-        self.set_active_depth_device(device)
+                        depth_index, dropped=0, measurement_index=None, *,
+                        detector_device=None, source_fps=None, frame_age_ms=None,
+                        capture_ms=None, measure_ms=None, render_ms=None,
+                        end_to_end_ms=None, fallback_reason=None):
+        depth_text = f"Depth төхөөрөмж: {device}"
+        if detector_device:
+            depth_text = f"Detector: {detector_device} · {depth_text}"
+        self.device_label.setText(depth_text)
         age = "—" if depth_index is None else max(0, int(frame_index) - int(depth_index))
         measurement_age = ("—" if measurement_index is None else
                            max(0, int(frame_index) - int(measurement_index)))
@@ -548,6 +681,19 @@ class ControlsPanel(QWidget):
             f"Detector {detector_ms:.1f} ms · Depth {depth_ms:.1f} ms · "
             f"{fps:.1f} fps · кадр {frame_index} · гүн +{age} · "
             f"хэмжилт +{measurement_age} · drop {dropped}")
+        def number(value):
+            return "—" if value is None else f"{float(value):.1f}"
+        source = "—" if source_fps is None else f"{float(source_fps):.1f}"
+        age_ms = "—" if frame_age_ms is None else f"{float(frame_age_ms):.0f}"
+        self.timing_label.setText(
+            f"Timing: capture {number(capture_ms)} · detector {number(detector_ms)} · "
+            f"depth {number(depth_ms)} · measure {number(measure_ms)} · "
+            f"render {number(render_ms)} · E2E {number(end_to_end_ms)} ms\n"
+            f"Эх {source} fps · frame age {age_ms} ms · drop {dropped}")
+        self.set_fallback_reason(fallback_reason)
+
+    def set_fallback_reason(self, reason):
+        self.fallback_label.setText(f"GPU→CPU: {reason}" if reason else "")
 
     def set_output_dir(self, path):
         self.output_dir_label.setText(str(path))

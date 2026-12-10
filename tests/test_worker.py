@@ -9,15 +9,15 @@ from types import SimpleNamespace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
+import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
-import pytest
 
 from src.media.media_source import CameraIntrinsics, Frame
 from src.ui.worker import (
     CaptureWorker,
-    DetectorWorker,
     DepthWorker,
+    DetectorWorker,
     FrameJob,
     Generation,
     Mailbox,
@@ -58,6 +58,8 @@ def make_job(generation=0, index=0, discontinuity=True, track=True, kind="video"
 
 
 class FakeDetector:
+    fallback_reason = ""
+
     def __init__(self):
         self.device_label = "CPU (Fake)"
         self.reset_calls = 0
@@ -82,10 +84,16 @@ class FakeDetector:
         self.thread_ids.append(threading.get_ident())
         self.prompts = tuple(words)
 
+    def set_downscale(self, value):
+        self.downscale = float(value)
+
 
 class FakeDepth:
+    fallback_reason = ""
+
     def __init__(self):
         self.device = "CPU (Fake)"
+        self.every = 1
         self.reset_calls = 0
         self.calls = []
         self.thread_ids = []
@@ -97,6 +105,9 @@ class FakeDepth:
 
     def reset(self):
         self.reset_calls += 1
+
+    def set_frame_interval(self, value):
+        self.every = int(value)
 
 
 class Factory:
@@ -539,3 +550,72 @@ def test_gui_stream_delivery_coalesces_frames_and_preserves_discontinuity():
         assert capture.take_latest_stream_frame() is None
     finally:
         assert capture.stop(None)
+
+
+def test_detector_and_depth_report_fallback_reasons():
+    class ReasonDetector(FakeDetector):
+        fallback_reason = "GPU эрх хүрэхгүй"
+
+    class ReasonDepth(FakeDepth):
+        fallback_reason = "GPU салсан"
+
+    generation = Generation()
+    detector = DetectorWorker({}, generation, lambda _config: ReasonDetector())
+    depth = DepthWorker({}, generation, lambda _config: ReasonDepth())
+    detector_models = collect(detector.model_loaded)
+    depth_models = collect(depth.model_loaded)
+    detector.start()
+    depth.start()
+    try:
+        assert detector_models.get(timeout=2)["reason"] == "GPU эрх хүрэхгүй"
+        assert depth_models.get(timeout=2)["reason"] == "GPU салсан"
+    finally:
+        assert detector.stop() is True
+        assert depth.stop() is True
+
+
+def test_worker_downscale_and_depth_interval_updates():
+    detector_instance = FakeDetector()
+    depth_instance = FakeDepth()
+    generation = Generation()
+    detector = DetectorWorker({}, generation, lambda _config: detector_instance)
+    depth = DepthWorker({}, generation, lambda _config: depth_instance)
+    detector_models = collect(detector.model_loaded)
+    depth_models = collect(depth.model_loaded)
+    detector.start()
+    depth.start()
+    try:
+        detector_models.get(timeout=2)
+        depth_models.get(timeout=2)
+        detector.set_downscale(0.5)
+        depth.set_interval(6)
+        assert wait_until(lambda: getattr(detector_instance, "downscale", None) == 0.5)
+        assert wait_until(lambda: depth_instance.every == 6)
+    finally:
+        assert detector.stop() is True
+        assert depth.stop() is True
+
+
+def test_capture_worker_coalesces_live_camera_frames():
+    source = FakeSource("camera", frames=12, fps=1000)
+    capture = CaptureWorker(source, Generation())
+    capture.coalesce_stream_frames = True
+    available = []
+    eof = []
+    capture.stream_frame_available.connect(
+        lambda: available.append(True), Qt.ConnectionType.DirectConnection)
+    capture.source_eof.connect(lambda: eof.append(True), Qt.ConnectionType.DirectConnection)
+    capture.start()
+    try:
+        assert wait_until(lambda: eof)
+        assert len(available) == 1
+        job = capture.take_latest_stream_frame()
+        assert job is not None
+        assert job.frame.index == 11
+        assert job.frame.discontinuity
+        assert capture.dropped_frames >= 10
+        assert job.source_kind == "camera"
+        assert job.capture_ms >= 0
+        assert job.source_fps == pytest.approx(1000, rel=0.2)
+    finally:
+        assert capture.stop() is True

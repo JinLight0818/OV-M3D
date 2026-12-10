@@ -1,15 +1,15 @@
 """Зураг, видео, камерын нэгдсэн эх сурвалж ба intrinsics-ийг шалгана."""
 
 import ast
+import time
 from math import radians, tan
 from pathlib import Path
 from threading import get_ident
-import time
 
 import cv2
 import numpy as np
-from PIL import Image
 import pytest
+from PIL import Image
 
 from src.media import media_source
 from src.media.media_source import (
@@ -391,3 +391,51 @@ def test_media_source_is_decoupled_from_models_and_geometry():
         elif isinstance(node, ast.ImportFrom) and node.module:
             modules.append(node.module)
     assert not any(name.startswith(("src.models", "src.geometry")) for name in modules)
+
+
+class FakeCameraCapture:
+    def __init__(self, index, backend):
+        self.index = index
+        self.backend = backend
+        self.settings = []
+        self.released = False
+        self.opened = True
+
+    def isOpened(self):
+        return self.opened
+
+    def set(self, prop, value):
+        self.settings.append((prop, value))
+        return True
+
+    def get(self, prop):
+        return 30.0 if prop == cv2.CAP_PROP_FPS else 0.0
+
+    def read(self):
+        return True, np.zeros((48, 64, 3), np.uint8)
+
+    def release(self):
+        self.released = True
+
+
+def test_linux_camera_uses_v4l2_mjpg_and_single_buffer(monkeypatch):
+    capture = FakeCameraCapture(0, cv2.CAP_V4L2)
+    calls = []
+
+    def factory(index, backend):
+        calls.append((index, backend))
+        return capture
+
+    monkeypatch.setattr(media_source.sys, "platform", "linux")
+    monkeypatch.setattr(media_source.cv2, "VideoCapture", factory)
+    source = CameraSource(0, width=1280, height=720)
+    source.open()
+    try:
+        assert calls == [(0, cv2.CAP_V4L2)]
+        assert (cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG")) in capture.settings
+        assert (cv2.CAP_PROP_FRAME_WIDTH, 1280) in capture.settings
+        assert (cv2.CAP_PROP_FRAME_HEIGHT, 720) in capture.settings
+        assert (cv2.CAP_PROP_BUFFERSIZE, 1) in capture.settings
+    finally:
+        source.release()
+    assert capture.released is True

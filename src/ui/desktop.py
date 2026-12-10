@@ -2,12 +2,12 @@
 
 import argparse
 import faulthandler
-from importlib import metadata
 import logging
 import os
-from pathlib import Path
+import shutil
 import sys
-
+from importlib import metadata
+from pathlib import Path
 
 OPENCV_DISTRIBUTIONS = (
     "opencv-python", "opencv-python-headless",
@@ -85,6 +85,31 @@ def _diagnose(installed, platform, crash_path, export):
             print(f"{node}: {'хандах эрхтэй' if os.access(node, os.R_OK | os.W_OK) else 'эрх хүрэлцэхгүй'}")
         if not nodes:
             print("/dev/dri/renderD*: олдсонгүй")
+    print("USB tunnel:")
+    for command, package in (
+        ("idevice_id", "libimobiledevice-utils"),
+        ("iproxy", "libusbmuxd-tools"),
+    ):
+        path = shutil.which(command)
+        print(f"  {command}: {path or 'байхгүй'} ({package})")
+    usbmuxd_path = shutil.which("usbmuxd") or (
+        "/usr/sbin/usbmuxd" if Path("/usr/sbin/usbmuxd").is_file() else None
+    )
+    if usbmuxd_path:
+        print("  usbmuxd: идэвхтэй эсэхийг `systemctl status usbmuxd`-ээр шалгана")
+    else:
+        print("  usbmuxd: олдсонгүй (sudo apt install usbmuxd)")
+    try:
+        from src.media.devices import list_video_devices
+
+        devices = list_video_devices()
+        print(f"Video devices: {len(devices)}")
+        for device in devices:
+            print(f"  {device.label}")
+    except (ImportError, OSError) as exc:
+        print(f"Video devices: {exc}", file=sys.stderr)
+    print("HUD timings: capture, detector, depth, measure, render, end-to-end")
+    print("Timings are logged every 30 HUD updates; GPU fallback reason is kept in the status bar.")
     try:
         from src.models.runtime import get_core
 
@@ -137,6 +162,7 @@ def main(argv=None):
 
     from PySide6.QtCore import QCoreApplication
     from PySide6.QtWidgets import QApplication
+
     from src.ui.main_window import MainWindow, self_test
 
     QCoreApplication.setApplicationName("OV-M3D")

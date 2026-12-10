@@ -40,9 +40,10 @@ class DepthEstimator:
             raise ValueError("Гүн бодох кадрын алхам нэгээс бага байж болохгүй.")
         self.train_focal = config.get("train_focal_px")
         self.reference_width = float(config.get("focal_reference_width", 640))
-        if self.train_focal is not None:
-            if not np.isfinite(self.train_focal) or self.train_focal <= 0 or self.reference_width <= 0:
-                raise ValueError("Фокусын урт ба жишиг дүрсний өргөн эерэг байна.")
+        if (self.train_focal is not None
+                and (not np.isfinite(self.train_focal) or self.train_focal <= 0
+                     or self.reference_width <= 0)):
+            raise ValueError("Фокусын урт ба жишиг дүрсний өргөн эерэг байна.")
         try:
             self.depth_scale = float(config.get("depth_scale", 1.0))
         except (TypeError, ValueError):
@@ -70,6 +71,22 @@ class DepthEstimator:
     def device(self):
         return self.runtime.device if self.runtime else "CPU"
 
+    @property
+    def fallback_reason(self):
+        return getattr(self.runtime, "fallback_reason", "") if self.runtime else ""
+
+    def set_frame_interval(self, value):
+        if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
+            raise ValueError("Гүний кадрын алхам бүхэл тоо байна.")
+        if not 1 <= int(value) <= 10:
+            raise ValueError("Гүний кадрын алхам 1–10 хооронд байна.")
+        value = int(value)
+        if value != self.every:
+            self.every = value
+            self.raw_depth = None
+            self.previous = None
+            self.last_frame_index = None
+
     def reset(self):
         """Эх сурвалж солигдоход өмнөх гүнийг дахин ашиглахгүй."""
         self.previous = None
@@ -91,9 +108,10 @@ class DepthEstimator:
     def estimate_raw(self, frame, frame_index):
         """Камерын фокус болон масштабыг ашиглаагүй гүний зураглал."""
         height, width = frame.shape[:2]
-        if self.raw_depth is not None and self.raw_depth.shape == (height, width):
-            if 0 <= frame_index - self.last_frame_index < self.every:
-                return self.raw_depth
+        if (self.raw_depth is not None
+                and self.raw_depth.shape == (height, width)
+                and 0 <= frame_index - self.last_frame_index < self.every):
+            return self.raw_depth
 
         scale = min(self.width / width, self.height / height)
         rw, rh = max(1, round(scale * width)), max(1, round(scale * height))

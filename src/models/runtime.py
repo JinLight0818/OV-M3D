@@ -4,7 +4,6 @@ import logging
 from pathlib import Path
 from threading import Lock
 
-
 logger = logging.getLogger(__name__)
 _core_lock = Lock()
 _core_factory = None
@@ -29,6 +28,7 @@ class Runtime:
 
     def __init__(self, config, *, on_device_changed=None):
         self.backend = config["backend"]
+        self.fallback_reason = ""
         key = "ir_path" if self.backend == "openvino" else "onnx_path"
         path = Path(config[key])
         if not path.is_file():
@@ -74,7 +74,9 @@ class Runtime:
                 self.device = str(devices[0]).upper()
 
     def _switch_to_cpu(self, exc):
-        logger.warning("%s ажилласангүй. CPU рүү шилжиж байна: %s", self.device, exc)
+        self.fallback_reason = f"{type(exc).__name__}: {exc}"
+        logger.warning("%s ажилласангүй. CPU рүү шилжиж байна: %s",
+                       self.device, self.fallback_reason)
         self.device = "CPU"
         self._compile()
         if self._on_device_changed is not None:

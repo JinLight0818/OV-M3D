@@ -1,20 +1,29 @@
 """OV-M3D-ийн PySide6 desktop цонх."""
 
+import json
+import logging
+import os
+import sys
+import time
 from dataclasses import replace
 from datetime import datetime
 from hashlib import sha256
-import json
-import logging
 from math import atan, degrees
-import os
 from pathlib import Path
-import sys
 from tempfile import TemporaryDirectory
-import time
 
 import numpy as np
+import yaml
 from PySide6.QtCore import QSettings, QStandardPaths, Qt, QUrl
-from PySide6.QtGui import QAction, QColor, QDesktopServices, QImage, QPainter, QPen, QPixmap
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QDesktopServices,
+    QImage,
+    QPainter,
+    QPen,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -30,14 +39,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-import yaml
-
 from src.app import measure
+from src.diagnostics.timing import TimingSeries
 from src.geometry.spatial_3d import (
     Intrinsics as GeometryIntrinsics,
+)
+from src.geometry.spatial_3d import (
     TrackSmoother,
     sample_point_depth,
 )
+from src.media.devices import list_video_devices
 from src.media.exporter import (
     VideoExportError,
     VideoRecorder,
@@ -129,6 +140,18 @@ class MainWindow(QMainWindow):
         self.depth = depth_worker or DepthWorker(self.depth_config, self.generation)
         self.capture_factory = capture_factory
         self.settings = settings or QSettings("OV-M3D", "OV-M3D")
+        self.measurement_enabled = self._setting_bool(
+            "performance/measurement_enabled",
+            bool(self.config.get("performance", {}).get("measurement_enabled", True)),
+        )
+        self.depth_interval = max(1, min(10, self._setting_int(
+            "performance/depth_interval",
+            self.depth_config.get("depth_every_n_frames", 4))))
+        self.detector_downscale = min(1.0, max(0.25, self._setting_float(
+            "performance/detector_downscale",
+            self.detector_config.get("downscale", 1.0))))
+        self.depth_config["depth_every_n_frames"] = self.depth_interval
+        self.detector_config["downscale"] = self.detector_downscale
         self.is_stream = False
         self._stream_pending_url = None
         self._stream_status = "холбогдож байна…"
@@ -153,7 +176,22 @@ class MainWindow(QMainWindow):
         self._last_frame_at = None
         self._detector_ms = 0.0
         self._depth_ms = 0.0
+        self._capture_ms = 0.0
+        self._measure_ms = 0.0
+        self._render_ms = 0.0
+        self._end_to_end_ms = 0.0
+        self._frame_age_ms = 0.0
+        self._dropped_frames = 0
+        self._detector_device = "CPU"
         self._depth_device = str(self.depth_config.get("device", "CPU")).upper()
+        self._detector_fallback_reason = ""
+        self._depth_fallback_reason = ""
+        self._paired_index = None
+        self._timing_series = {
+            name: TimingSeries(120)
+            for name in ("capture", "detector", "depth", "measure", "render", "end_to_end")
+        }
+        self._timing_log_counter = 0
         self._closed = False
         app_data = QStandardPaths.writableLocation(QStandardPaths.AppDataLocation)
         self.output_dir = Path(app_data or (Path.home() / ".local" / "share" / "ov-m3d"))
@@ -221,6 +259,8 @@ class MainWindow(QMainWindow):
         c.open_image_requested.connect(self._choose_image)
         c.open_video_requested.connect(self._choose_video)
         c.open_camera_requested.connect(self._open_camera_from_controls)
+        c.camera_refresh_requested.connect(self._refresh_camera_devices)
+        c.stream_preset_changed.connect(self._on_stream_preset_changed)
         c.connect_stream_requested.connect(self._on_stream_connect)
         c.undistort_toggled.connect(self._on_undistort)
         c.play_pause_requested.connect(self._on_play_pause)
@@ -243,6 +283,9 @@ class MainWindow(QMainWindow):
         c.bev_toggled.connect(self.viewport.set_show_bev)
         c.alpha_changed.connect(self._on_alpha)
         c.measurement_mode_changed.connect(self.viewport.set_measurement_mode)
+        c.detector_downscale_changed.connect(self._on_detector_downscale)
+        c.depth_interval_changed.connect(self._on_depth_interval)
+        c.measurement_disabled_changed.connect(self._on_measurement_disabled)
         c.ruler_undo_requested.connect(self.viewport.undo_ruler)
         c.ruler_clear_requested.connect(self.viewport.clear_ruler)
         c.object_selected.connect(self._on_object_selected)
@@ -276,12 +319,118 @@ class MainWindow(QMainWindow):
         if safe_url != stored_url:
             self.settings.setValue("stream/last_url", safe_url)
             self.settings.sync()
-        c.set_stream_url(safe_url)
+        preset = str(self.settings.value("stream/preset", "custom") or "custom")
+        c.set_stream_preset(preset, fill_url=not bool(safe_url))
+        c.set_stream_url(safe_url or c.stream_url())
         c.set_output_dir(self.output_dir)
+        c.set_depth_interval(self.depth_interval)
+        c.set_detector_downscale(self.detector_downscale)
+        c.set_measurement_disabled(not self.measurement_enabled)
+        self._refresh_camera_devices(announce=False)
+        self._apply_worker_settings()
         self.viewport.set_alpha(45)
         self.viewport.set_depth_range(0.3, self.bev_range)
         self.viewport.set_show_bev(False)
-        c.set_performance(0, 0, 0, self._depth_device, -1, None)
+        c.set_performance(0, 0, 0, self._depth_device, -1, None,
+                          detector_device=self._detector_device,
+                          source_fps=0.0, frame_age_ms=0.0,
+                          capture_ms=0.0, measure_ms=0.0, render_ms=0.0,
+                          end_to_end_ms=0.0)
+        self.viewport.set_timing(
+            source_fps=0.0, frame_age_ms=0.0, dropped=0,
+            capture_ms=0.0, detector_ms=0.0, depth_ms=0.0,
+            measure_ms=0.0, render_ms=0.0, end_to_end_ms=0.0,
+            detector_device=self._detector_device,
+            depth_device=self._depth_device,
+        )
+
+    def _setting_bool(self, key, default):
+        value = self.settings.value(key, default)
+        if isinstance(value, bool):
+            return value
+        return str(value).strip().lower() in ("1", "true", "yes", "on")
+
+    def _setting_int(self, key, default):
+        try:
+            return int(self.settings.value(key, default))
+        except (TypeError, ValueError):
+            return int(default)
+
+    def _setting_float(self, key, default):
+        try:
+            return float(self.settings.value(key, default))
+        except (TypeError, ValueError):
+            return float(default)
+
+    def _apply_worker_settings(self):
+        try:
+            self.detector.set_downscale(self.detector_downscale)
+        except (AttributeError, ValueError):
+            pass
+        try:
+            self.depth.set_interval(self.depth_interval)
+        except (AttributeError, ValueError):
+            pass
+
+    def _refresh_camera_devices(self, announce=True):
+        devices = list_video_devices()
+        selected = self._setting_int("camera/last_index", self.controls.camera_index())
+        self.controls.set_camera_devices(devices, selected=selected)
+        if announce:
+            names = ", ".join(device.label for device in devices[:4])
+            suffix = "…" if len(devices) > 4 else ""
+            self._on_status(f"Камерын жагсаалт: {names}{suffix}")
+
+    def _on_stream_preset_changed(self, key):
+        self.settings.setValue("stream/preset", str(key))
+        self.settings.sync()
+
+    def _on_detector_downscale(self, value):
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            return
+        self.detector_downscale = min(1.0, max(0.25, value))
+        self.detector_config["downscale"] = self.detector_downscale
+        self.settings.setValue("performance/detector_downscale", self.detector_downscale)
+        self.settings.sync()
+        self.detector.set_downscale(self.detector_downscale)
+        self.controls.set_status(
+            f"Detector-ийн өмнөх жижигрүүлэлт: {self.detector_downscale:.2f}×"
+        )
+
+    def _on_depth_interval(self, value):
+        self.depth_interval = max(1, min(10, int(value)))
+        self.depth_config["depth_every_n_frames"] = self.depth_interval
+        self.settings.setValue("performance/depth_interval", self.depth_interval)
+        self.settings.sync()
+        self.depth.set_interval(self.depth_interval)
+        self.controls.set_status(
+            f"Гүн {self.depth_interval} кадр тутамд бодогдоно."
+        )
+
+    def _on_measurement_disabled(self, disabled):
+        self.measurement_enabled = not bool(disabled)
+        self.settings.setValue("performance/measurement_enabled", self.measurement_enabled)
+        self.settings.sync()
+        if not self.measurement_enabled:
+            self.raw_depth = None
+            self._depth_job = None
+            self.depth_frame_index = None
+            self._pair_result = None
+            self.objects = []
+            self.pairs = []
+            self._on_status("Хэмжилт идэвхгүй: зөвхөн detector ажиллана.")
+            self._refresh_measurements(update_scene=True)
+        else:
+            self.objects = []
+            self.pairs = []
+            self._pair_result = None
+            self._analysis_job = None
+            self._on_status("Хэмжилт идэвхжлээ.")
+            if self.last_job is not None:
+                self._dispatch_analysis(self.last_job)
+            self._refresh_measurements(update_scene=True)
 
     # ---- source opening -------------------------------------------------
     def _choose_image(self):
@@ -301,7 +450,10 @@ class MainWindow(QMainWindow):
         c = self.controls
         width = c.camera_width_spin.value() or None
         height = c.camera_height_spin.value() or None
-        self.open_camera(c.camera_index_spin.value(), width, height)
+        index = c.camera_index()
+        self.settings.setValue("camera/last_index", index)
+        self.settings.sync()
+        self.open_camera(index, width, height)
 
     def open_image(self, path):
         source = ImageSource(path, apply_undistort=False, apply_calibration=False,
@@ -318,8 +470,13 @@ class MainWindow(QMainWindow):
     def open_camera(self, index=0, width=None, height=None):
         source = CameraSource(index, width, height, apply_undistort=True,
                               apply_calibration=True, calibration=self.calibration)
+        self.settings.setValue("camera/last_index", int(index))
+        self.settings.sync()
+        label = self.controls.camera_combo.currentText() if (
+            self.controls.camera_index() == int(index)
+        ) else f"Камер {index}"
         self._open_source(source, "camera")
-        self.setWindowTitle(f"OV-M3D — Camera {index}")
+        self.setWindowTitle(f"OV-M3D — {label}")
 
     def _on_stream_connect(self):
         url = self.controls.stream_url().strip()
@@ -461,7 +618,10 @@ class MainWindow(QMainWindow):
                 or job.generation != self.generation.current()):
             return
         self._analysis_job = job
-        for worker in (self.detector, self.depth):
+        workers = [self.detector]
+        if self.measurement_enabled:
+            workers.append(self.depth)
+        for worker in workers:
             if worker.isRunning() and worker.submit(job):
                 self._analysis_pending.add(worker)
 
@@ -488,6 +648,12 @@ class MainWindow(QMainWindow):
             delta = max(1e-6, now - self._last_frame_at)
             self.fps = 0.9 * self.fps + 0.1 / delta if self.fps else 1.0 / delta
         self._last_frame_at = now
+        self._capture_ms = max(0.0, float(job.capture_ms))
+        self._source_fps = float(job.source_fps or self.fps or 0.0)
+        self._frame_age_ms = max(0.0, (now - float(job.captured_at)) * 1000.0)
+        self._end_to_end_ms = self._frame_age_ms
+        self._timing_series["capture"].add(self._capture_ms)
+        self._timing_series["end_to_end"].add(self._end_to_end_ms)
         height, width = self.current_frame.shape[:2]
         self._load_profile(width, height)
         if job.frame.discontinuity:
@@ -500,10 +666,14 @@ class MainWindow(QMainWindow):
             self.capture.paused if self.capture is not None else True,
             self.current_frame_index,
         )
-        self._refresh_measurements(update_scene=self._depth_job is None)
+        self._refresh_measurements(
+            update_scene=(self._depth_job is None or not self.measurement_enabled)
+        )
         self._record_canvas()
 
     def _on_depth(self, result):
+        if not self.measurement_enabled:
+            return
         if (result.generation != self.generation.current()
                 or not self._matches_profile(result.job)):
             return
@@ -513,6 +683,7 @@ class MainWindow(QMainWindow):
         self.depth_frame_index = result.job.frame.index
         self._depth_ms = result.latency_ms
         self._depth_device = result.device
+        self._timing_series["depth"].add(result.latency_ms)
         self._refresh_measurements()
 
     def _on_detections(self, result):
@@ -523,7 +694,18 @@ class MainWindow(QMainWindow):
         self.raw_detections = list(result.detections)
         self.detection_frame_index = result.job.frame.index
         self._detector_ms = result.latency_ms
-        self._refresh_measurements()
+        self._timing_series["detector"].add(result.latency_ms)
+        if not self.measurement_enabled:
+            self.objects = self._detection_objects(
+                self.raw_detections, self.confidence
+            )
+            self.pairs = []
+            self.selected_track_id = None
+            self.controls.set_objects(self.objects)
+            self._update_scene()
+            self._update_performance_hud()
+        else:
+            self._refresh_measurements()
 
     def _on_prompts_updated(self, words):
         self.controls.set_status(f"Prompt: {', '.join(words)}")
@@ -531,20 +713,41 @@ class MainWindow(QMainWindow):
     def _on_model_loaded(self, info):
         kind = info.get("kind", "model") if isinstance(info, dict) else "model"
         device = info.get("device", "") if isinstance(info, dict) else ""
+        reason = info.get("reason", "") if isinstance(info, dict) else ""
         self.controls.set_status(f"{kind} ачаалагдлаа · {device}")
         if kind == "depth" and device:
             self._depth_device = str(device)
             self.controls.set_active_depth_device(self._depth_device)
+        if kind == "detector" and device:
+            self._detector_device = str(device)
+        if reason:
+            if kind == "depth":
+                self._depth_fallback_reason = str(reason)
+            elif kind == "detector":
+                self._detector_fallback_reason = str(reason)
+            self.controls.set_fallback_reason(str(reason))
+            self.statusBar().showMessage(f"{device} · GPU→CPU: {reason}", 12000)
+        self._update_performance_hud()
 
     def _on_device_changed(self, info):
         if self._closed or info["generation"] != self.generation.current():
             return
         device = info["device"]
+        reason = str(info.get("reason", "") or "")
         if info["kind"] == "depth":
             self._depth_device = str(device)
+            self._depth_fallback_reason = reason
             self.controls.set_active_depth_device(self._depth_device)
             self._update_scene()
+        elif info["kind"] == "detector":
+            self._detector_device = str(device)
+            self._detector_fallback_reason = reason
+            self._update_performance_hud()
+        if reason:
+            self.controls.set_fallback_reason(reason)
+            self.statusBar().showMessage(f"{info['kind']} · {device} · GPU→CPU: {reason}", 12000)
         self.controls.set_status(f"{info['kind']} · {device}")
+        self._update_performance_hud()
 
     def _on_worker_error(self, message):
         sender = self.sender()
@@ -851,9 +1054,45 @@ class MainWindow(QMainWindow):
         depth[~np.isfinite(depth) | (depth <= 0)] = np.nan
         return depth
 
+    @staticmethod
+    def _detection_objects(detections, minimum_confidence=0.0):
+        return [
+            {
+                "track_id": int(det.track_id),
+                "label": str(det.label),
+                "confidence": float(det.confidence),
+                "box": tuple(float(value) for value in det.box),
+                "xyz_m": None,
+                "distance_m": None,
+                "width_cm": None,
+                "height_cm": None,
+            }
+            for det in detections
+            if float(det.confidence) >= float(minimum_confidence)
+        ]
+
     def _refresh_measurements(self, reset_smoother=False, update_scene=True):
         if reset_smoother:
             self.smoother.reset()
+        if not self.measurement_enabled:
+            self.objects = self._detection_objects(
+                self.raw_detections, self.confidence
+            )
+            self.pairs = []
+            self._pair_result = None
+            self._paired_index = None
+            self._measure_ms = 0.0
+            live = {obj["track_id"] for obj in self.objects}
+            if self.selected_track_id not in live:
+                self.selected_track_id = None
+            if update_scene:
+                self._update_scene()
+            self.controls.set_objects(self.objects)
+            if self.selected_track_id is not None:
+                self.controls.select_object(self.selected_track_id)
+            self.controls.distance_calibration_button.setEnabled(False)
+            self._update_performance_hud()
+            return
         paired_index = self._pair_result[0] if self._pair_result is not None else None
         new_pair = (self.depth_frame_index is not None
                     and self.depth_frame_index == self.detection_frame_index
@@ -861,12 +1100,17 @@ class MainWindow(QMainWindow):
         if new_pair:
             paired_index = self.depth_frame_index
             self._pair_result = (paired_index, self.raw_depth, self.raw_detections)
+        self._measure_ms = 0.0
         if self._pair_result is not None and self.k is not None and (new_pair or reset_smoother):
+            started = time.perf_counter()
             _, raw_depth, detections = self._pair_result
             depth = self._effective_depth(raw_depth)
             detections = [d for d in detections if float(d.confidence) >= self.confidence]
             self.objects, self.pairs = measure(
                 detections, depth, self.k, self.smoother, self.sampling)
+            self._measure_ms = (time.perf_counter() - started) * 1000.0
+            self._timing_series["measure"].add(self._measure_ms)
+        self._paired_index = paired_index
         live = {obj["track_id"] for obj in self.objects}
         if self.selected_track_id not in live:
             self.selected_track_id = None
@@ -878,27 +1122,97 @@ class MainWindow(QMainWindow):
         if self.selected_track_id is not None:
             self.controls.select_object(self.selected_track_id)
         self.controls.distance_calibration_button.setEnabled(self._depth_job is not None)
-        self.controls.set_performance(
-            self._detector_ms, self._depth_ms, self.fps, self._depth_device,
-            self.current_frame_index, self.depth_frame_index,
-            getattr(self.detector, "dropped", 0) + getattr(self.depth, "dropped", 0),
-            measurement_index=paired_index,
-        )
+        self._update_performance_hud()
 
     def _update_scene(self):
         frame, index, depth = self.current_frame, self.current_frame_index, None
         objects, pairs = [], []
-        if self._depth_job is not None:
-            frame, index = self._depth_job.frame.bgr, self.depth_frame_index
-            depth = self._effective_depth(self.raw_depth)
-            if self._pair_result is not None and self._pair_result[0] == index:
-                objects, pairs = self.objects, self.pairs
+        if self.measurement_enabled:
+            if self._depth_job is not None:
+                frame, index = self._depth_job.frame.bgr, self.depth_frame_index
+                depth = self._effective_depth(self.raw_depth)
+                if self._pair_result is not None and self._pair_result[0] == index:
+                    objects, pairs = self.objects, self.pairs
+        else:
+            objects = self.objects
+        started = time.perf_counter()
         self.viewport.set_scene(
-            frame, depth, objects, pairs, index, self.k, self.fps, self._depth_device,
+            frame, depth, objects, pairs, index, self.k,
+            self._source_fps or self.fps, self._depth_device,
             self.threshold, frame_age=max(0, self.current_frame_index - index),
         )
+        self._render_ms = (time.perf_counter() - started) * 1000.0
+        self._timing_series["render"].add(self._render_ms)
         if self.selected_track_id is not None:
             self.viewport.set_selected_object(self.selected_track_id)
+
+    def _update_performance_hud(self):
+        dropped = (
+            getattr(self.capture, "dropped_frames", 0)
+            + getattr(self.detector, "dropped", 0)
+            + getattr(self.depth, "dropped", 0)
+        )
+        self._dropped_frames = int(dropped)
+        if self.last_job is not None:
+            self._frame_age_ms = max(
+                0.0, (time.monotonic() - float(self.last_job.captured_at)) * 1000.0)
+            self._end_to_end_ms = self._frame_age_ms
+        fallback = " | ".join(
+            reason for reason in (
+                self._detector_fallback_reason, self._depth_fallback_reason
+            ) if reason
+        )
+        paired = self._pair_result[0] if self._pair_result is not None else None
+        self.controls.set_performance(
+            self._detector_ms,
+            0.0 if not self.measurement_enabled else self._depth_ms,
+            self._source_fps or self.fps,
+            self._depth_device,
+            self.current_frame_index,
+            self.depth_frame_index,
+            dropped,
+            measurement_index=paired,
+            detector_device=self._detector_device,
+            source_fps=self._source_fps or self.fps,
+            frame_age_ms=self._frame_age_ms,
+            capture_ms=self._capture_ms,
+            measure_ms=self._measure_ms,
+            render_ms=self._render_ms,
+            end_to_end_ms=self._end_to_end_ms,
+            fallback_reason=fallback,
+        )
+        self.viewport.set_timing(
+            source_fps=self._source_fps or self.fps,
+            frame_age_ms=self._frame_age_ms,
+            dropped=dropped,
+            capture_ms=self._capture_ms,
+            detector_ms=self._detector_ms,
+            depth_ms=0.0 if not self.measurement_enabled else self._depth_ms,
+            measure_ms=self._measure_ms,
+            render_ms=self._render_ms,
+            end_to_end_ms=self._end_to_end_ms,
+            detector_device=self._detector_device,
+            depth_device=self._depth_device,
+            fallback_reason=fallback,
+        )
+        self._timing_log_counter += 1
+        if self._timing_log_counter % 30 == 0:
+            self._log_timings(fallback)
+
+    def _log_timings(self, fallback_reason=""):
+        parts = []
+        for name in ("capture", "detector", "depth", "measure", "render", "end_to_end"):
+            summary = self._timing_series[name].summary()
+            if summary.count:
+                parts.append(
+                    f"{name} mean={summary.mean_ms:.1f} p95={summary.p95_ms:.1f} ms"
+                )
+        logging.getLogger(__name__).info(
+            "TIMING source=%s age=%.0fms drop=%s %s detector=%s depth=%s fallback=%s",
+            self.source_kind or "none", self._frame_age_ms, self._dropped_frames,
+            "; ".join(parts), self._detector_device, self._depth_device,
+            (fallback_reason or "none"),
+        )
 
     def _on_object_selected(self, track_id):
         self.selected_track_id = None if int(track_id) < 0 else int(track_id)

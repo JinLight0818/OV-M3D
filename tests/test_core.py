@@ -8,11 +8,16 @@ import numpy as np
 import pytest
 
 from src.geometry.spatial_3d import (
-    Intrinsics, Measurement, TrackSmoother, back_project, distance_3d, measure_object,
-    measure_points, sample_point_depth,
+    Intrinsics,
+    Measurement,
+    TrackSmoother,
+    back_project,
+    distance_3d,
+    measure_object,
+    measure_points,
+    sample_point_depth,
 )
 from src.sensor.esp32_tof import Packet, SerialReader, ToFFusion, parse_packet
-
 
 CAMERA = Intrinsics(100.0, 120.0, 50.0, 50.0)
 
@@ -134,7 +139,7 @@ def test_grid_recovers_affine_fit_and_rejects_bad_frame():
 
 
 def test_received_packet_shape_and_age():
-    raw = dict(v=1, sensor="VL53L1X", seq=8, t_ms=500, mm=[2000], status=[0])
+    raw = {"v": 1, "sensor": "VL53L1X", "seq": 8, "t_ms": 500, "mm": [2000], "status": [0]}
     p = parse_packet(json.dumps(raw).encode(), received_at=12.0)
     assert p.mm == (2000,)
     for update in ({"mm": [1, 2]}, {"sensor": "VL53L5CX"}, {"status": [False]}, {"v": 2}):

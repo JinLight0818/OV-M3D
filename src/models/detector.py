@@ -1,7 +1,7 @@
 """YOLO-World (үгээр заасан объект таних загвар) ба ByteTrack (олон объект мөрдөх арга)."""
 
-from dataclasses import dataclass
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
@@ -35,6 +35,8 @@ class Detector:
         self.device = "CPU"
         self.size = int(config.get("image_size", 640))
         self.confidence = float(config.get("confidence", 0.1))
+        self.downscale = 1.0
+        self.set_downscale(config.get("downscale", 1.0))
         self.fixed = ()
         self.runtime = None
         self.dynamic = None
@@ -58,10 +60,26 @@ class Detector:
     def device_label(self):
         """UI-д харуулах бодит гүйцэтгэгч; detector нь үргэлж CPU дээр ажиллана."""
         if self.backend == "openvino":
-            return "CPU (OpenVINO)"
+            runtime_device = getattr(self.runtime, "device", "CPU") if self.runtime else "CPU"
+            if not isinstance(runtime_device, str) or not runtime_device:
+                runtime_device = "CPU"
+            return f"{runtime_device} (OpenVINO)"
         if self.backend == "onnx":
             return "CPU (ONNX)"
         return "CPU (PyTorch)"
+
+    @property
+    def fallback_reason(self):
+        return getattr(self.runtime, "fallback_reason", "") if self.runtime else ""
+
+    def set_downscale(self, value):
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            raise ValueError("Detector-ийн жижигрүүлэлт тоо байна.") from None
+        if not np.isfinite(value) or not 0.25 <= value <= 1.0:
+            raise ValueError("Detector-ийн жижигрүүлэлт 0.25–1.0 хооронд байна.")
+        self.downscale = value
 
     def set_prompts(self, words):
         names = vocabulary(words)
@@ -98,6 +116,14 @@ class Detector:
 
     def detect(self, frame, track=True):
         """Илрүүлсэн хүрээг буцаана. Дан зурагт ``track=False`` ашиглана."""
+        source_height, source_width = frame.shape[:2]
+        if self.downscale < 1.0:
+            frame = cv2.resize(
+                frame,
+                (max(1, round(source_width * self.downscale)),
+                 max(1, round(source_height * self.downscale))),
+                interpolation=cv2.INTER_AREA,
+            )
         height, width = frame.shape[:2]
         scale = min(self.size / width, self.size / height)
         rw, rh = max(1, round(width * scale)), max(1, round(height * scale))
@@ -134,6 +160,11 @@ class Detector:
         boxes[:, 2:] += boxes[:, :2]
         boxes[:, [0, 2]] = np.clip((boxes[:, [0, 2]] - left) * width / rw, 0, width)
         boxes[:, [1, 3]] = np.clip((boxes[:, [1, 3]] - top) * height / rh, 0, height)
+        if self.downscale < 1.0:
+            boxes[:, [0, 2]] *= source_width / width
+            boxes[:, [1, 3]] *= source_height / height
+            boxes[:, [0, 2]] = np.clip(boxes[:, [0, 2]], 0, source_width)
+            boxes[:, [1, 3]] = np.clip(boxes[:, [1, 3]], 0, source_height)
         det = np.column_stack((boxes, conf[selected], labels[selected])).astype(np.float32)
         det = det[(boxes[:, 2] > boxes[:, 0]) & (boxes[:, 3] > boxes[:, 1])]
         if not track:

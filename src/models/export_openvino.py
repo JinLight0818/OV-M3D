@@ -1,13 +1,14 @@
 """ONNX (загвар солилцох хэлбэр) ба OpenVINO IR (завсрын дүрслэл) үүсгэнэ."""
 
 import json
-from pathlib import Path
 import shutil
 import sys
+from pathlib import Path
 
 import yaml
 
 from src.cli import ArgumentParser
+
 from .depth_estimator import input_size, load_metric_model
 from .detector import vocabulary
 
@@ -40,8 +41,8 @@ def export_detector(config):
 
 
 def export_depth(config):
-    import torch
     import openvino as ov
+    import torch
 
     class MetricOutput(torch.nn.Module):
         def __init__(self):

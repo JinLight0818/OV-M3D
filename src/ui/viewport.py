@@ -72,6 +72,7 @@ class Viewport(QWidget):
         self._pan_last = None
         self._source_w = 0
         self._source_h = 0
+        self._timing_hud = None
 
     # ---- public state ---------------------------------------------------
     @property
@@ -129,6 +130,26 @@ class Viewport(QWidget):
 
     def set_show_bev(self, enabled):
         self._show_bev = bool(enabled)
+        self.update()
+
+    def set_timing(self, *, source_fps=None, frame_age_ms=None, dropped=0,
+                   capture_ms=None, detector_ms=None, depth_ms=None,
+                   measure_ms=None, render_ms=None, end_to_end_ms=None,
+                   detector_device="", depth_device="", fallback_reason=""):
+        self._timing_hud = {
+            "source_fps": source_fps,
+            "frame_age_ms": frame_age_ms,
+            "dropped": int(dropped),
+            "capture_ms": capture_ms,
+            "detector_ms": detector_ms,
+            "depth_ms": depth_ms,
+            "measure_ms": measure_ms,
+            "render_ms": render_ms,
+            "end_to_end_ms": end_to_end_ms,
+            "detector_device": str(detector_device or ""),
+            "depth_device": str(depth_device or ""),
+            "fallback_reason": str(fallback_reason or ""),
+        }
         self.update()
 
     def set_alpha(self, alpha):
@@ -193,7 +214,7 @@ class Viewport(QWidget):
             self._canvas = None
             self.update()
             return
-        h, w = self._frame.shape[:2]
+        _h, _w = self._frame.shape[:2]
         if self._k is not None:
             rgb = render_frame(self._frame, self._k, self._objects, self._pairs,
                                self._threshold)
@@ -201,7 +222,7 @@ class Viewport(QWidget):
             rgb = self._frame.copy()
         for obj in self._objects:
             if obj["track_id"] == self._selected_track_id:
-                x1, y1, x2, y2 = (int(round(value)) for value in obj["box"])
+                x1, y1, x2, y2 = (round(value) for value in obj["box"])
                 cv2.rectangle(rgb, (x1, y1), (x2, y2), (0, 255, 255), 2)
         depth = self._depth_colormap()
         if self._mode == "Depth Colormap":
@@ -251,6 +272,7 @@ class Viewport(QWidget):
             painter.drawImage(QRectF(*rect), image)
         if self._show_bev:
             self._paint_bev(painter)
+        self._paint_timing(painter)
         self._paint_ruler(painter)
         self._paint_hover(painter)
         if self._frame_age:
@@ -318,6 +340,44 @@ class Viewport(QWidget):
                 painter.setBrush(QColor("#ffd24a"))
                 painter.drawEllipse(QPointF(*point), 4, 4)
                 painter.drawText(QPointF(point[0] + 6, point[1] - 6), "A")
+
+    def _paint_timing(self, painter):
+        if self._timing_hud is None:
+            return
+        data = self._timing_hud
+
+        def value(key):
+            item = data.get(key)
+            return "—" if item is None else f"{float(item):.1f}"
+
+        source = data.get("source_fps")
+        source_text = "—" if source is None else f"{float(source):.1f}"
+        age = data.get("frame_age_ms")
+        age_text = "—" if age is None else f"{float(age):.0f}"
+        lines = [
+            f"Эх {source_text} fps · frame age {age_text} ms · drop {data.get('dropped', 0)}",
+            (f"capture {value('capture_ms')} · detector {value('detector_ms')} · "
+            f"depth {value('depth_ms')} ms"),
+            (f"measure {value('measure_ms')} · render {value('render_ms')} · "
+            f"E2E {value('end_to_end_ms')} ms"),
+            (f"Detector: {data.get('detector_device') or '—'} · "
+            f"Depth: {data.get('depth_device') or '—'}"),
+        ]
+        reason = data.get("fallback_reason")
+        if reason:
+            lines.append(f"GPU→CPU: {reason[:110]}")
+        painter.setFont(QFont("DejaVu Sans", 9))
+        metrics = painter.fontMetrics()
+        width = max(metrics.horizontalAdvance(line) for line in lines) + 16
+        height = len(lines) * 15 + 8
+        x = max(8.0, self.width() - width - 8)
+        y = 8.0
+        painter.fillRect(QRectF(x, y, width, height), QColor(11, 17, 23, 218))
+        painter.setPen(QColor("#d7e5ea"))
+        for index, line in enumerate(lines):
+            color = QColor("#ff9c62") if line.startswith("GPU→CPU") else QColor("#d7e5ea")
+            painter.setPen(color)
+            painter.drawText(QPointF(x + 8, y + 16 + index * 15), line)
 
     def _paint_hover(self, painter):
         if self._hover is None:
