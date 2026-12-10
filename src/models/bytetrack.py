@@ -154,7 +154,9 @@ def _associate(tracks, detections, limit, *, fuse_score=True):
 class ByteTrack:
     """Associate high-confidence detections first and recover tracks using weaker detections."""
 
-    def __init__(self):
+    def __init__(self, max_age_frames=30, max_predict_frames=6):
+        self.max_age_frames = max(1, int(max_age_frames))
+        self.max_predict_frames = max(1, int(max_predict_frames))
         self.reset()
 
     def reset(self):
@@ -162,6 +164,46 @@ class ByteTrack:
         self._lost = []
         self._frame = 0
         self._next_id = 1
+
+    @property
+    def has_confirmed_tracks(self):
+        return any(track.confirmed for track in self._active)
+
+    def predict(self, frame_width=None, frame_height=None, max_predict_frames=None):
+        """Advance the constant-velocity tracker without running a detector.
+
+        Returns active confirmed tracks as
+        ``(x1, y1, x2, y2, track_id, score, label, age_frames)``. Tracks older
+        than the prediction limit or outside the frame are dropped.
+        """
+        limit = self.max_predict_frames if max_predict_frames is None else int(max_predict_frames)
+        limit = max(1, limit)
+        self._frame += 1
+        for track in self._active:
+            track.predict(lost=False)
+        for track in self._lost:
+            track.predict(lost=True)
+
+        def usable(track):
+            if self._frame - track.frame > limit:
+                return False
+            if frame_width is not None and frame_height is not None:
+                x1, y1, x2, y2 = track.box
+                if x1 < 0 or y1 < 0 or x2 > float(frame_width) or y2 > float(frame_height):
+                    return False
+            return True
+
+        self._active = [track for track in self._active if usable(track)]
+        self._lost = [
+            track for track in self._lost
+            if usable(track) and 0 < self._frame - track.frame <= self.max_age_frames
+        ]
+        self._remove_duplicates()
+        return [
+            (*track.box, track.track_id, track.score, track.label,
+             self._frame - track.frame)
+            for track in self._active if track.confirmed
+        ]
 
     def update(self, detections):
         """Consume an array of (x1, y1, x2, y2, confidence, class) detections."""
@@ -201,7 +243,8 @@ class ByteTrack:
             self._next_id += 1
         self._active.extend(recovered)
         self._lost = [
-            track for track in self._lost + newly_lost if 0 < self._frame - track.frame <= 30
+            track for track in self._lost + newly_lost
+            if 0 < self._frame - track.frame <= self.max_age_frames
         ]
         self._remove_duplicates()
         return [

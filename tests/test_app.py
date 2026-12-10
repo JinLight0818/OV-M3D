@@ -55,3 +55,17 @@ def test_live_toggle_and_snapshot(monkeypatch, tmp_path):
     files = list(tmp_path.glob("*.png"))
     assert len(files) == 2
     assert app.cv2.imread(str(files[0])).shape == (240, 560, 3)
+
+
+def test_measure_marks_predicted_track_additively():
+    from src.geometry.spatial_3d import Intrinsics, TrackSmoother
+
+    depth = np.full((100, 100), 2.0, np.float32)
+    k = Intrinsics(100.0, 100.0, 50.0, 50.0)
+    detections = [Detection(4, "cup", (20, 20, 80, 80), 0.9, predicted=True)]
+    objects, _pairs = app.measure(
+        detections, depth, k, TrackSmoother(),
+        {"fraction": 0.38, "percentile": 30},
+    )
+    assert objects[0]["predicted"] is True
+    assert "distance_m" in objects[0]

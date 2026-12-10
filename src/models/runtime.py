@@ -36,7 +36,17 @@ class Runtime:
         if self.backend == "openvino":
             self.core = get_core()
             self._on_device_changed = on_device_changed
-            self.options = {"PERFORMANCE_HINT": "LATENCY"}
+            self.options = {
+                "PERFORMANCE_HINT": str(config.get("performance_hint", "LATENCY")).upper()
+            }
+            precision = str(config.get("precision", "") or "").strip().lower()
+            if precision and str(config.get("device", "CPU")).upper() != "CPU":
+                if precision in ("f32", "fp32"):
+                    self.options["INFERENCE_PRECISION_HINT"] = "f32"
+                elif precision in ("f16", "fp16"):
+                    self.options["INFERENCE_PRECISION_HINT"] = "f16"
+                else:
+                    raise ValueError("Тооцооллын нарийвчлал f32 эсвэл f16 байна.")
             if config.get("cache_dir"):
                 self.options["CACHE_DIR"] = str(config["cache_dir"])
             self.model = self.core.read_model(str(path))
@@ -72,6 +82,12 @@ class Runtime:
                 devices = [devices]
             if devices:
                 self.device = str(devices[0]).upper()
+
+    def switch_to_cpu(self, reason):
+        """Move an already-loaded model to CPU and record the user-facing reason."""
+        if self.device == "CPU":
+            return
+        self._switch_to_cpu(RuntimeError(str(reason)))
 
     def _switch_to_cpu(self, exc):
         self.fallback_reason = f"{type(exc).__name__}: {exc}"

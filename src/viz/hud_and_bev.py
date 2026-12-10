@@ -17,6 +17,18 @@ def font(size):
         return ImageFont.load_default(size=size)
 
 
+def dashed_rectangle(draw, box, color, width=2, dash=6, gap=4):
+    """Draw a dashed axis-aligned rectangle without extra dependencies."""
+    x1, y1, x2, y2 = (round(value) for value in box)
+    span = max(1, dash + gap)
+    for x in range(x1, x2 + 1, span):
+        draw.line((x, y1, min(x + dash, x2), y1), fill=color, width=width)
+        draw.line((x, y2, min(x + dash, x2), y2), fill=color, width=width)
+    for y in range(y1, y2 + 1, span):
+        draw.line((x1, y, x1, min(y + dash, y2)), fill=color, width=width)
+        draw.line((x2, y, x2, min(y + dash, y2)), fill=color, width=width)
+
+
 def label(draw, position, value, color="white", size=14):
     draw.text(position, value, font=font(size), fill=color, stroke_width=2, stroke_fill="#121821")
 
@@ -73,7 +85,11 @@ def render_frame(frame, k, objects, pairs, threshold):
                     for value in xyz_values[:3])
             and obj.get("distance_m") is not None
         )
-        draw.rectangle(box, outline="#70ffe4", width=2)
+        predicted = bool(obj.get("predicted", False))
+        if predicted:
+            dashed_rectangle(draw, box, "#ffd24a", width=2)
+        else:
+            draw.rectangle(box, outline="#70ffe4", width=2)
         if not measured:
             annotations.append(((x1, y1), [
                 f"#{obj['track_id']} {obj['label']}",
@@ -88,7 +104,10 @@ def render_frame(frame, k, objects, pairs, threshold):
         draw.polygon(back, outline="#63c7bc", width=1)
         for near, far in zip([(x1, y1), (x2, y1), (x2, y2), (x1, y2)], back):
             draw.line([near, far], fill="#63c7bc")
-        title = f"#{obj['track_id']} {obj['label']}  {obj['distance_m']:.2f} м"
+        title = f"#{obj['track_id']} {obj['label']}"
+        if predicted:
+            title += "  таамаглал"
+        title += f"  {obj['distance_m']:.2f} м"
         xyz = ", ".join(f"{v:.2f}" for v in xyz_values)
         annotations.append(((x1, y1), [title, f"({xyz}) м",
                             f"{obj['width_cm']:.1f} × {obj['height_cm']:.1f} см"], "#baffee"))

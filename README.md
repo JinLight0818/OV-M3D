@@ -372,10 +372,62 @@ Windows/бусад системд дугаарын жагсаалт руу ши�
 - `detector`/`depth` ms өндөр → CPU/GPU, depth interval, загварын хэмжээ;
 - GPU→CPU fallback байвал exception текстийг харна.
 
-### 7. Одоогийн хязгаарлалт
+### 7. Хурдасгах
 
-- Бүх iPhone/USB/DroidCam/GPU зам **UNVERIFIED**; MANUAL_CHECKS.md-ийн дарааллаар
-  бодит төхөөрөмж дээр шалгана.
+Detector-ийн хурдыг GUI-ээс эсвэл export/bench хэрэгслээр тохируулна. Бүх тоо
+нь `assets/docs/indoor_cup_desk.png` дээр 3 warmup + 50 хэмжсэн кадраар,
+`scripts/bench_pipeline.py`-аар авсан бөгөөд дэлгэрэнгүй түүхийг
+`.agent/PLANS.md`-ээс харна.
+
+| Тохиргоо | Detector mean/p95 | Depth mean/p95 | Concurrent pipeline |
+|---|---:|---:|---:|
+| CPU detector + GPU depth, алхам 1 (хуучин default) | 293.3 / 330.3 ms | 115.1 / 123.1 ms | 4.43 FPS (3 run median) |
+| GPU detector + GPU depth, алхам 1 (шинэ default) | 56.8 / 60.4 ms | 100.3 / 109.2 ms | 7.01 FPS (3 run median) |
+| CPU detector + GPU depth, алхам 2 | 145.0 / 333.1 ms | 109.3 / 120.2 ms | 7.74 FPS (3 run median) |
+
+- **Detector төхөөрөмж** — `GPU` нь хэмжилтээр detector-ийн дундаж хугацааг
+  ~5.2× бууруулсан тул default болсон (combined pipeline 4.43 → 7.01 FPS).
+  GPU дээр IR-ийн FP16 гаралт NaN болсон тул detector нь `precision: f32`
+  ашиглана; бусад машин дээр ч гаралт NaN/Inf бол CPU руу автоматаар шилжиж,
+  шалтгааныг HUD/status bar-д харуулна. GPU байхгүй бол мөн CPU fallback.
+- **Detector алхам** — 1 бол кадр бүрт бүрэн detector; 2–3 бол хооронд нь
+  ByteTrack таамаглал ажиллуулна. Таамагласан хайрцаг тасархай шар өнгөтэй,
+  JSON-д `"predicted": true` гэж хадгална. Хөдөлгөөн тасрах, prompt/эх
+  сурвалж солигдох үед дараагийн кадр заавал бүрэн detector ажиллуулна.
+- **Detector жижигрүүлэх** — 1.0 default. 0.5× нь IR-ийн 640×640 оролтыг
+  өөрчлөхгүй; combined FPS 7.23 болсон нь 7.01 медианаас тогтвортой ялгаагүй
+  тул default хэвээр.
+- **IR оролтын хэмжээ** — жижиг IR экспортлохдоо:
+
+```bash
+# Жишээ: 320×320 export; models/detector_320.xml болно
+.venv-export/bin/python -m src.models.export_openvino --only detector --imgsz 320
+
+# Боломжтой IR-үүдийг input size/precision-оор ижил зураг дээр харьцуулна
+.venv-desktop/bin/python scripts/compare_detector_sizes.py \
+  --images assets/docs --models models
+```
+
+GUI нь ачаалагдсан IR-ийн бодит оролтыг (жишээ нь `Detector: GPU · 320px`)
+HUD дээр харуулна. `--imgsz`-гүй export нь хуучин `models/detector.xml`
+замыг хэвээр ашиглана.
+
+Benchmark:
+
+```bash
+.venv-desktop/bin/python scripts/bench_pipeline.py \
+  --image assets/docs/indoor_cup_desk.png --frames 50 --warmup 3 \
+  --detector-device GPU --depth-device GPU --detector-interval 1
+.venv-desktop/bin/python scripts/bench_pipeline.py \
+  --image assets/docs/indoor_cup_desk.png --frames 50 --warmup 3 \
+  --detector-device CPU --depth-device GPU --detector-interval 2
+```
+
+### 8. Одоогийн хязгаарлалт
+
+- iPhone/USB/DroidCam/камер/дэлгэцийн зам **UNVERIFIED**; MANUAL_CHECKS.md-ийн
+  дарааллаар бодит төхөөрөмж дээр шалгана. Desktop OpenVINO CPU/GPU-ийн
+  inference тоо нь дээрх bench-ээр хэмжигдсэн.
 - DroidCam сервер usbmuxd-ээр хүрэхгүй бол path A ажиллахгүй; path B руу шилжинэ.
 - `iproxy` нь TCP proxy; video codec/FFmpeg-ийн decode хурд нь үлдэнэ.
 - GPU байхгүй эсвэл OpenVINO плагид ачаалагдахгүй бол CPU fallback; шалтгаан

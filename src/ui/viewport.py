@@ -135,7 +135,8 @@ class Viewport(QWidget):
     def set_timing(self, *, source_fps=None, frame_age_ms=None, dropped=0,
                    capture_ms=None, detector_ms=None, depth_ms=None,
                    measure_ms=None, render_ms=None, end_to_end_ms=None,
-                   detector_device="", depth_device="", fallback_reason=""):
+                   detector_device="", depth_device="", fallback_reason="",
+                   detector_fps=None, display_fps=None):
         self._timing_hud = {
             "source_fps": source_fps,
             "frame_age_ms": frame_age_ms,
@@ -149,6 +150,8 @@ class Viewport(QWidget):
             "detector_device": str(detector_device or ""),
             "depth_device": str(depth_device or ""),
             "fallback_reason": str(fallback_reason or ""),
+            "detector_fps": detector_fps,
+            "display_fps": display_fps,
         }
         self.update()
 
@@ -352,10 +355,15 @@ class Viewport(QWidget):
 
         source = data.get("source_fps")
         source_text = "—" if source is None else f"{float(source):.1f}"
+        detector_fps = data.get("detector_fps")
+        detector_text = "—" if detector_fps is None else f"{float(detector_fps):.1f}"
+        display_fps = data.get("display_fps")
+        display_text = "—" if display_fps is None else f"{float(display_fps):.1f}"
         age = data.get("frame_age_ms")
         age_text = "—" if age is None else f"{float(age):.0f}"
         lines = [
             f"Эх {source_text} fps · frame age {age_text} ms · drop {data.get('dropped', 0)}",
+            f"Detector {detector_text} FPS · Display {display_text} FPS",
             (f"capture {value('capture_ms')} · detector {value('detector_ms')} · "
             f"depth {value('depth_ms')} ms"),
             (f"measure {value('measure_ms')} · render {value('render_ms')} · "

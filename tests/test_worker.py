@@ -62,6 +62,8 @@ class FakeDetector:
 
     def __init__(self):
         self.device_label = "CPU (Fake)"
+        self.every = 1
+        self.last_ran_detection = True
         self.reset_calls = 0
         self.prompts = ("cup",)
         self.calls = []
@@ -86,6 +88,9 @@ class FakeDetector:
 
     def set_downscale(self, value):
         self.downscale = float(value)
+
+    def set_detector_interval(self, value):
+        self.every = int(value)
 
 
 class FakeDepth:
@@ -183,6 +188,14 @@ def test_mailbox_sticky_discontinuity():
     assert mailbox.get(timeout=0) == ("frame-3", False)
     mailbox.close()
     assert mailbox.put("frame-4", True) is False
+
+
+def test_mailbox_reset_request_survives_newest_frame_replacement():
+    mailbox = Mailbox()
+    mailbox.request_reset()
+    assert mailbox.put("normal-frame") is True
+    assert mailbox.get(timeout=0) == ("normal-frame", True)
+    assert mailbox.get(timeout=0) is None
 
 
 def test_generation_increments_safely():
@@ -619,3 +632,76 @@ def test_capture_worker_coalesces_live_camera_frames():
         assert job.source_fps == pytest.approx(1000, rel=0.2)
     finally:
         assert capture.stop() is True
+
+
+def test_detector_worker_reports_prediction_and_interval():
+    fake = FakeDetector()
+    generation = Generation()
+    worker = DetectorWorker({}, generation, lambda _config: fake)
+    models = collect(worker.model_loaded)
+    results = collect(worker.result_ready)
+    worker.start()
+    try:
+        models.get(timeout=2)
+        worker.set_interval(3)
+        assert wait_until(lambda: fake.every == 3)
+        fake.last_ran_detection = False
+        job = make_job(generation.current(), discontinuity=False)
+        assert worker.submit(job) is True
+        result = results.get(timeout=2)
+        assert result.ran_detection is False
+    finally:
+        assert worker.stop() is True
+
+
+def test_detector_worker_processes_only_newest_queued_frame():
+    fake = FakeDetector()
+    fake.started = threading.Event()
+    fake.gate = threading.Event()
+    original = fake.detect
+
+    def gated_detect(frame, track=True):
+        fake.started.set()
+        fake.gate.wait(2)
+        return original(frame, track=track)
+
+    fake.detect = gated_detect
+    generation = Generation()
+    worker = DetectorWorker({}, generation, lambda _config: fake)
+    models = collect(worker.model_loaded)
+    results = collect(worker.result_ready)
+    worker.start()
+    try:
+        models.get(timeout=2)
+        first = make_job(generation.current(), index=1, discontinuity=False)
+        newest = make_job(generation.current(), index=3, discontinuity=False)
+        assert worker.submit(first) is True
+        assert fake.started.wait(2) is True
+        assert worker.submit(make_job(generation.current(), index=2, discontinuity=False)) is True
+        assert worker.submit(newest) is True
+        fake.gate.set()
+        seen = [results.get(timeout=2).job.frame.index for _ in range(2)]
+        assert seen == [1, 3]
+        assert worker._mailbox.dropped == 1
+    finally:
+        fake.gate.set()
+        assert worker.stop() is True
+
+
+def test_detector_worker_request_reset_applies_to_next_normal_frame():
+    fake = FakeDetector()
+    generation = Generation()
+    worker = DetectorWorker({}, generation, lambda _config: fake)
+    models = collect(worker.model_loaded)
+    results = collect(worker.result_ready)
+    worker.start()
+    try:
+        models.get(timeout=2)
+        worker.request_reset()
+        job = make_job(generation.current(), discontinuity=False)
+        assert worker.submit(job) is True
+        result = results.get(timeout=2)
+        assert result.job is job
+        assert fake.reset_calls == 1
+    finally:
+        assert worker.stop() is True

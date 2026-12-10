@@ -244,3 +244,94 @@ def test_model_device_and_fallback_reason_reach_status_bar(tmp_path, app):
         window.shutdown()
         window.close()
         app.processEvents()
+
+
+def test_detector_interval_and_device_controls(tmp_path, app):
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    window = _window(tmp_path, settings=settings)
+    try:
+        window.controls.detector_interval_spin.setValue(3)
+        app.processEvents()
+        assert window.detector_interval == 3
+        assert settings.value("performance/detector_interval") in (3, "3")
+        assert window.detector._pending_interval == 3
+
+        window.controls.detector_device_combo.setCurrentText("GPU")
+        app.processEvents()
+        assert window.detector_device == "GPU"
+        assert window.detector_config["device"] == "GPU"
+        assert window.detector._pending_model["device"] == "GPU"
+    finally:
+        window.shutdown()
+        window.close()
+        app.processEvents()
+
+
+def test_active_detector_input_size_reaches_hud(tmp_path, app):
+    window = _window(tmp_path)
+    try:
+        window._on_model_loaded({
+            "kind": "detector", "device": "CPU (OpenVINO)",
+            "input_size": 320, "reason": "",
+        })
+        window._update_performance_hud()
+        app.processEvents()
+        assert "320px" in window.controls.device_label.text()
+        assert "Detector 0.0 fps · Display 0.0 fps" in window.controls.timing_label.text()
+        assert window.viewport._timing_hud["detector_device"].endswith("320px")
+    finally:
+        window.shutdown()
+        window.close()
+        app.processEvents()
+
+
+def test_predicted_detection_is_marked_in_detection_only_mode(tmp_path, app):
+    window = _window(tmp_path)
+    try:
+        generation = window.generation
+        job = _job(generation)
+        window._on_frame(job)
+        window.controls.measurement_disabled_checkbox.setChecked(True)
+        app.processEvents()
+        detection = SimpleNamespace(
+            track_id=1, label="cup", box=(12.0, 10.0, 50.0, 40.0),
+            confidence=0.9, predicted=True, age_frames=2,
+        )
+        window._on_detections(
+            DetectorResult(job, (detection,), 0.1, generation.current(), ran_detection=False)
+        )
+        app.processEvents()
+        assert window.objects[0]["predicted"] is True
+        table_label = window.controls.objects_table.item(0, 1).text()
+        assert "таамаглал" in table_label
+    finally:
+        window.shutdown()
+        window.close()
+        app.processEvents()
+
+
+def test_predicted_detection_uses_latest_paired_depth(tmp_path, app):
+    window = _window(tmp_path)
+    try:
+        generation = window.generation
+        job = _job(generation)
+        window._on_frame(job)
+        window._on_depth(DepthResult(
+            job, np.full((48, 64), 2.0, np.float32), 1.0,
+            generation.current(), "CPU (Stub)",
+        ))
+        detection = SimpleNamespace(
+            track_id=3, label="cup", box=(20.0, 16.0, 44.0, 40.0),
+            confidence=0.8, predicted=True, age_frames=1,
+        )
+        window._on_detections(DetectorResult(
+            job, (detection,), 0.2, generation.current(), ran_detection=False,
+        ))
+        app.processEvents()
+        assert window.objects and window.objects[0]["predicted"] is True
+        assert window.objects[0]["distance_m"] is not None
+        assert window.viewport._timing_hud["detector_fps"] == 0.0
+    finally:
+        window.shutdown()
+        window.close()
+        app.processEvents()

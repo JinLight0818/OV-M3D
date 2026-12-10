@@ -147,6 +147,15 @@ class MainWindow(QMainWindow):
         self.depth_interval = max(1, min(10, self._setting_int(
             "performance/depth_interval",
             self.depth_config.get("depth_every_n_frames", 4))))
+        self.detector_interval = max(1, min(10, self._setting_int(
+            "performance/detector_interval",
+            self.detector_config.get("detector_every_n_frames", 1))))
+        self.detector_config["detector_every_n_frames"] = self.detector_interval
+        self.detector_device = str(
+            self.detector_config.get("device", "CPU")
+        ).upper()
+        if self.detector_device not in ("CPU", "GPU"):
+            self.detector_device = "CPU"
         self.detector_downscale = min(1.0, max(0.25, self._setting_float(
             "performance/detector_downscale",
             self.detector_config.get("downscale", 1.0))))
@@ -183,6 +192,9 @@ class MainWindow(QMainWindow):
         self._frame_age_ms = 0.0
         self._dropped_frames = 0
         self._detector_device = "CPU"
+        self._detector_input_size = None
+        self._detector_fps = 0.0
+        self._detector_inference_at = None
         self._depth_device = str(self.depth_config.get("device", "CPU")).upper()
         self._detector_fallback_reason = ""
         self._depth_fallback_reason = ""
@@ -269,6 +281,8 @@ class MainWindow(QMainWindow):
         c.seek_requested.connect(self._on_seek)
         c.prompts_applied.connect(self._on_prompts)
         c.confidence_changed.connect(self._on_confidence)
+        c.detector_interval_changed.connect(self._on_detector_interval)
+        c.detector_device_changed.connect(self._on_detector_device)
         c.detector_model_applied.connect(self._on_detector_model)
         c.depth_device_changed.connect(self._on_depth_device)
         c.depth_model_applied.connect(self._on_depth_model)
@@ -303,6 +317,7 @@ class MainWindow(QMainWindow):
         c.set_prompts(tuple(self.detector_config.get("prompts", ("cup", "phone", "laptop"))))
         c.set_confidence(self.confidence)
         c.set_detector_path(self.detector_config.get("ir_path", "models/detector.xml"))
+        c.set_detector_device(self.detector_device)
         c.set_depth_device(self._depth_device if self._depth_device in ("CPU", "GPU", "AUTO")
                            else "AUTO")
         c.set_depth_path(self.depth_config.get("ir_path", "models/depth.xml"))
@@ -324,6 +339,7 @@ class MainWindow(QMainWindow):
         c.set_stream_url(safe_url or c.stream_url())
         c.set_output_dir(self.output_dir)
         c.set_depth_interval(self.depth_interval)
+        c.set_detector_interval(self.detector_interval)
         c.set_detector_downscale(self.detector_downscale)
         c.set_measurement_disabled(not self.measurement_enabled)
         self._refresh_camera_devices(announce=False)
@@ -368,6 +384,10 @@ class MainWindow(QMainWindow):
         except (AttributeError, ValueError):
             pass
         try:
+            self.detector.set_interval(self.detector_interval)
+        except (AttributeError, ValueError):
+            pass
+        try:
             self.depth.set_interval(self.depth_interval)
         except (AttributeError, ValueError):
             pass
@@ -407,6 +427,17 @@ class MainWindow(QMainWindow):
         self.depth.set_interval(self.depth_interval)
         self.controls.set_status(
             f"Гүн {self.depth_interval} кадр тутамд бодогдоно."
+        )
+
+    def _on_detector_interval(self, value):
+        self.detector_interval = max(1, min(10, int(value)))
+        self.detector_config["detector_every_n_frames"] = self.detector_interval
+        self.settings.setValue("performance/detector_interval", self.detector_interval)
+        self.settings.sync()
+        self.detector.set_interval(self.detector_interval)
+        self.controls.set_status(
+            f"Detector {self.detector_interval} кадр тутамд бүрэн ажиллана; "
+            "хооронд нь track таамаглана."
         )
 
     def _on_measurement_disabled(self, disabled):
@@ -543,6 +574,8 @@ class MainWindow(QMainWindow):
         self.controls.distance_calibration_button.setEnabled(False)
         self._last_frame_at = None
         self.fps = 0.0
+        self._detector_fps = 0.0
+        self._detector_inference_at = None
         self.viewport.clear_ruler()
         self.viewport.set_scene(None, None, [], [], -1, self.k)
         self.capture = self.capture_factory(source, self.generation,
@@ -656,6 +689,12 @@ class MainWindow(QMainWindow):
         self._load_profile(width, height)
         if job.frame.discontinuity:
             self.smoother.reset()
+            # The detector/depth mailbox holds only the newest frame, so a
+            # discontinuity can be overwritten before it is dispatched.
+            for worker in (self.detector, self.depth):
+                request_reset = getattr(worker, "request_reset", None)
+                if request_reset is not None:
+                    request_reset()
         if self.intrinsics is None:
             self._resolve_for_frame(width, height, job.source_kind, job.is_stream)
         self._dispatch_analysis(job)
@@ -695,6 +734,16 @@ class MainWindow(QMainWindow):
         self.detection_frame_index = result.job.frame.index
         self._detector_ms = result.latency_ms
         self._timing_series["detector"].add(result.latency_ms)
+        if getattr(result, "ran_detection", True):
+            now = time.monotonic()
+            if self._detector_inference_at is not None:
+                interval = max(1e-6, now - self._detector_inference_at)
+                instantaneous = 1.0 / interval
+                self._detector_fps = (
+                    instantaneous if not self._detector_fps
+                    else self._detector_fps * 0.9 + instantaneous * 0.1
+                )
+            self._detector_inference_at = now
         if not self.measurement_enabled:
             self.objects = self._detection_objects(
                 self.raw_detections, self.confidence
@@ -723,6 +772,8 @@ class MainWindow(QMainWindow):
             self.controls.set_active_depth_device(self._depth_device)
         if kind == "detector" and device:
             self._detector_device = str(device)
+        if kind == "detector" and info.get("input_size"):
+            self._detector_input_size = int(info["input_size"])
         if reason:
             if kind == "depth":
                 self._depth_fallback_reason = str(reason)
@@ -924,6 +975,8 @@ class MainWindow(QMainWindow):
         self.detector_config["prompts"] = list(words)
         generation = self.detector.set_prompts(words)
         self.controls.set_status(f"Prompt солигдож байна: {', '.join(words)}")
+        self._detector_fps = 0.0
+        self._detector_inference_at = None
         self._restart_analysis(generation)
         self._refresh_measurements()
 
@@ -931,6 +984,20 @@ class MainWindow(QMainWindow):
         self.confidence = float(value)
         self.detector_config["confidence"] = self.confidence
         self._refresh_measurements(reset_smoother=True)
+
+    def _on_detector_device(self, device):
+        device = str(device).upper()
+        if device not in ("CPU", "GPU"):
+            return
+        config = dict(self.detector_config)
+        config.update({"backend": "openvino", "device": device})
+        self.detector_config = config
+        self.detector_device = device
+        generation = self.detector.set_model(config)
+        self._restart_analysis(generation)
+        self._detector_fps = 0.0
+        self._detector_inference_at = None
+        self.controls.set_status(f"Detector төхөөрөмж: {device}")
 
     def _on_detector_model(self, path):
         if not path:
@@ -942,6 +1009,8 @@ class MainWindow(QMainWindow):
         self.controls.set_detector_path(path)
         generation = self.detector.set_model(config)
         self.controls.set_status("Detector загвар солигдож байна…")
+        self._detector_fps = 0.0
+        self._detector_inference_at = None
         self._restart_analysis(generation)
         self._refresh_measurements()
 
@@ -1069,6 +1138,7 @@ class MainWindow(QMainWindow):
                 "distance_m": None,
                 "width_cm": None,
                 "height_cm": None,
+                "predicted": bool(getattr(det, "predicted", False)),
             }
             for det in detections
             if float(det.confidence) >= float(minimum_confidence)
@@ -1182,7 +1252,10 @@ class MainWindow(QMainWindow):
             self.depth_frame_index,
             dropped,
             measurement_index=paired,
-            detector_device=self._detector_device,
+            detector_device=(
+                f"{self._detector_device} · {self._detector_input_size}px"
+                if self._detector_input_size else self._detector_device
+            ),
             source_fps=self._source_fps or self.fps,
             frame_age_ms=self._frame_age_ms,
             capture_ms=self._capture_ms,
@@ -1190,6 +1263,8 @@ class MainWindow(QMainWindow):
             render_ms=self._render_ms,
             end_to_end_ms=self._end_to_end_ms,
             fallback_reason=fallback,
+            detector_fps=self._detector_fps,
+            display_fps=self.fps,
         )
         self.viewport.set_timing(
             source_fps=self._source_fps or self.fps,
@@ -1201,9 +1276,14 @@ class MainWindow(QMainWindow):
             measure_ms=self._measure_ms,
             render_ms=self._render_ms,
             end_to_end_ms=self._end_to_end_ms,
-            detector_device=self._detector_device,
+            detector_device=(
+                f"{self._detector_device} · {self._detector_input_size}px"
+                if self._detector_input_size else self._detector_device
+            ),
             depth_device=self._depth_device,
             fallback_reason=fallback,
+            detector_fps=self._detector_fps,
+            display_fps=self.fps,
         )
         self._timing_log_counter += 1
         if self._timing_log_counter % 30 == 0:

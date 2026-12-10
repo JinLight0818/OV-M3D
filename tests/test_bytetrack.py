@@ -56,3 +56,32 @@ def test_fixed_vocabulary_runs_tracking_without_export_modules(monkeypatch, tmp_
     with pytest.raises(RuntimeError, match=r"\[export\]"):
         model.set_prompts(["phone"])
     assert model.prompts == ("cup",)
+
+
+def test_bytetrack_predicts_constant_velocity_and_respects_age():
+    tracker = ByteTrack(max_predict_frames=4)
+    for x in (10, 15, 20):
+        rows = tracker.update(
+            np.array([[x, 20, x + 20, 40, 0.9, 0]], dtype=np.float32)
+        )
+    assert rows and rows[0][4] == 1
+    assert tracker.has_confirmed_tracks
+    predicted = tracker.predict(200, 100)
+    assert predicted
+    assert predicted[0][4] == 1
+    assert predicted[0][7] == 1
+    first_x = predicted[0][0]
+    second = tracker.predict(200, 100)
+    assert second[0][7] == 2
+    assert second[0][0] > first_x
+    tracker.predict(200, 100)
+    tracker.predict(200, 100)
+    expired = tracker.predict(200, 100)
+    assert expired == []
+    assert not tracker.has_confirmed_tracks
+
+
+def test_bytetrack_prediction_drops_out_of_frame_box():
+    tracker = ByteTrack(max_predict_frames=6)
+    tracker.update(np.array([[10, 10, 40, 40, 0.9, 0]], dtype=np.float32))
+    assert tracker.predict(30, 30) == []

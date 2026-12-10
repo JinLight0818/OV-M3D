@@ -111,20 +111,28 @@ QT_QPA_PLATFORM=xcb .venv-desktop/bin/ov-m3d-desktop
 ### 6. CPU vs GPU benchmark
 
 ```bash
-.venv-desktop/bin/python scripts/bench_pipeline.py   --image assets/docs/indoor_cup_desk.png --depth-device CPU --frames 30
-.venv-desktop/bin/python scripts/bench_pipeline.py   --image assets/docs/indoor_cup_desk.png --depth-device GPU --frames 30
+.venv-desktop/bin/python scripts/bench_pipeline.py \
+  --image assets/docs/indoor_cup_desk.png --frames 50 --warmup 3 \
+  --detector-device CPU --depth-device CPU
+.venv-desktop/bin/python scripts/bench_pipeline.py \
+  --image assets/docs/indoor_cup_desk.png --frames 50 --warmup 3 \
+  --detector-device GPU --depth-device GPU
 ```
 
-Хүлээгдэх: detector нь CPU (OpenVINO) дээр, depth нь CPU/GPU дээр ажиллаж,
-mean/p95/FPS болон actual device/fallback reason хэвлэгдэнэ. Загвар байхгүй
-бол `python -m src.models.export_openvino` гэсэн export команд хэвлэгдээд
-exit 1 болно. Загварууд байгаа үед л бодит тоо гарна; энэ орчинд загварууд
-байгаа ч **physical GPU байхгүй** тул зөвхөн CPU/fallback кодын замыг тестээр
-шалгасан.
+Хүлээгдэх: detector CPU/GPU болон depth CPU/GPU нь ижил зураг дээр
+mean/p95/FPS, actual device, fallback reason, concurrent pipeline FPS-ийг
+хэвлэнэ. Загвар байхгүй бол export команд хэвлэгдээд exit 1 болно. Энэ
+орчинд OpenVINO CPU/GPU бодит төхөөрөмжөөр ачаалагдаж, 50 кадрын хэмжилт
+амжилттай болсон (дэлгэрэнгүй `.agent/PLANS.md`); камер/дэлгэц/thermal зам
+доорх шинэ хэсгээр **UNVERIFIED** хэвээр.
 
 Тохируулга:
 
+- GPU detector нь хэмжилтээр ~5.2× хурдан; GPU байхгүй эсвэл GPU гаралт
+  NaN/Inf бол CPU fallback шалтгааныг status bar/HUD-д харна;
 - depth CPU бол **Гүн алхам**-ыг 4–6 болгоно;
+- detector CPU үед **Detector алхам** 2–3 нь predicted frame-ээр дамжуулан
+  combined FPS-ийг нэмэгдүүлнэ; GPU+GPU үед depth bottleneck тул нэмэгдэхгүй;
 - **Detector жижигрүүлэх** 0.75×/0.5× нь preprocessing-ыг багасгана, гэхдээ
   model input 640 хэвээр тул inference-ийн хурд их өөрчлөгдөхгүй;
 - зөвхөн detector хурдыг хэмжих бол **Идэвхгүй хэмжилт**-ийг асаана.
@@ -344,3 +352,50 @@ Linux дээр `swift test` ажиллана. Доорх зүйлсийг Mac б
 | | | LiDAR / mono | 1.0 | | | | |
 | | | LiDAR / mono | 2.0 | | | | |
 | | | LiDAR / mono | 3.0 | | | | |
+
+## 11. Desktop detector speed / tracking
+
+`// UNVERIFIED` — automated tests cover the logic, but the following need a real
+camera/display.
+
+- [ ] **Default GPU detector.** `config/default_config.yaml`-д
+      `detector.device: GPU` байна. App-ыг эхлүүлэхэд HUD/status bar
+      `Detector: GPU (OpenVINO)` гэж харагдана. GPU байхгүй машин дээр
+      `GPU→CPU: ...` шалтгаан 12 секунд харагдаж, detector CPU дээр
+      үргэлжлэн ажиллана. Алхам: app нээж, 10 секунд хүлээж, HUD-ийн
+      `Detector:` мөр болон status bar-ыг тэмдэглэнэ.
+- [ ] **Detector алхам.** Controls → `Detector алхам` = 3. Камерын өмнө нэг
+      объект хөдөлгөнө. 10 секундэд:
+      - track ID солигдохгүй;
+      - 2/3 кадрт хайрцаг тасархай шар, `(P)`/`таамаглал` гэж харагдана;
+      - объект кадрын захаас гарахад хайрцаг 1 секундын дотор алга болно;
+      - 6-аас олон тасралтгүй таамаглал үлдэхгүй (default
+        `max_predict_frames: 6`).
+- [ ] **Discontinuity/prompt/source reset.** Дээрх Detector алхам 3 үед:
+      видео seek хийнэ, prompt солино, өөр камер/зураг нээнэ. Дараагийн
+      хүрээ нь тасархай биш, шинэ бүрэн detector-ийн хатуу хайрцаг байх ёстой;
+      хуучин track ID/хайрцаг шинэ эх сурвалж руу “үсрэхгүй”.
+- [ ] **Downscale + undistort.** Камерын undistort асаалттай, Detector
+      жижигрүүлэх 0.5×. Хайрцаг нь объектын ирмэгтэй давхцаж, зураг
+      жижигрүүлсэн/letterbox-оос болж зөрөхгүй. Дараа нь 1.0× болгож ижил
+      объект дээр хайрцаг ижил байрлалд байгаа эсэхийг харна. (Автомат тест:
+      `test_detector_downscale_maps_letterboxed_box_exactly`,
+      `test_image_undistort_is_applied_before_frame_is_returned`.)
+- [ ] **IR input size.** `--imgsz 320`-аар export хийсэн IR сонгоход HUD
+      `Detector: ... · 320px` гэж харуулна; 640 IR руу буцаахад `640px`
+      болно. Export default `models/detector.xml` хэвээр.
+- [ ] **FPS HUD.** HUD-д `Detector … fps` ба `Display … fps` тусдаа
+      харагдана. Detector алхам 3 үед Detector FPS нь Display FPS-ээс бага
+      байх ёстой; таамаглал ажиллаж байгаа ч display гацахгүй.
+- [ ] **Newest-frame input.** Камерын удаан горимд (жишээ нь 640×480@15)
+      10 секунд ажиллуулж, frame age өсөхгүй; HUD `drop` нь хуучин кадруудыг
+      хаясныг харуулна. Mailbox/stream coalescing-ийн автомат тест:
+      `test_detector_worker_processes_only_newest_queued_frame`,
+      `test_gui_stream_delivery_coalesces_frames_and_preserves_discontinuity`.
+- [ ] **Thermal/10 min.** GPU detector + GPU depth-ээр 10 минут ажиллуулж,
+      HUD FPS уналт, overpower/thermal throttle, crash байхгүй эсэхийг
+      тэмдэглэнэ. Энэ орчинд зөвхөн 50 кадрын богино хэмжилт хийсэн.
+- [ ] **Box comparison.** Ижил кадр дээр CPU detector vs GPU detector-ийн
+      хайрцгийг харьцуулна: ижил объект дээр IoU өндөр (жижиг ялгаа
+      зөвшөөрөгдөнө), ангилал/id ижил. GPU IR өөр precision бол
+      `.agent/REPORT.md`-д тэмдэглэнэ.

@@ -68,6 +68,12 @@ class Mailbox:
             self._pending_reset = False
             return item, reset
 
+    def request_reset(self):
+        """Mark the next delivered frame as a discontinuity without queueing it."""
+        with self._condition:
+            self._pending_reset = True
+            self._condition.notify_all()
+
     def wake(self):
         with self._condition:
             self._condition.notify_all()
@@ -105,6 +111,7 @@ class DetectorResult:
     detections: tuple
     latency_ms: float
     generation: int
+    ran_detection: bool = True
 
 
 @dataclass(frozen=True)
@@ -182,6 +189,7 @@ class DetectorWorker(_WorkerBase):
         self._pending_prompts = None
         self._pending_model = None
         self._pending_downscale = None
+        self._pending_interval = None
         self._drop_lock = threading.Lock()
         self.dropped = 0
 
@@ -195,6 +203,10 @@ class DetectorWorker(_WorkerBase):
 
     def wake(self):
         self._mailbox.wake()
+
+    def request_reset(self):
+        """Reset tracker/motion state before the next processed detector frame."""
+        self._mailbox.request_reset()
 
     def _drop(self):
         with self._drop_lock:
@@ -229,6 +241,11 @@ class DetectorWorker(_WorkerBase):
             self._pending_downscale = float(value)
         self._mailbox.wake()
 
+    def set_interval(self, value):
+        with self._settings_lock:
+            self._pending_interval = int(value)
+        self._mailbox.wake()
+
     @staticmethod
     def _reason(model):
         return str(getattr(model, "fallback_reason", "") or "")
@@ -239,11 +256,21 @@ class DetectorWorker(_WorkerBase):
                 model = self._pending_model
                 prompts = self._pending_prompts
                 downscale = self._pending_downscale
+                interval = self._pending_interval
                 self._pending_model = None
                 self._pending_prompts = None
                 self._pending_downscale = None
-            if model is None and prompts is None and downscale is None:
+                self._pending_interval = None
+            if model is None and prompts is None and downscale is None and interval is None:
                 return
+            if interval is not None and self._detector is not None:
+                try:
+                    self._detector.set_detector_interval(interval)
+                except Exception as exc:
+                    self.worker_error.emit(
+                        f"Detector интервал алдаа: {type(exc).__name__}: {exc}")
+                else:
+                    self._config["detector_every_n_frames"] = interval
             if downscale is not None and self._detector is not None:
                 try:
                     self._detector.set_downscale(downscale)
@@ -264,6 +291,7 @@ class DetectorWorker(_WorkerBase):
                     self.model_loaded.emit({
                         "kind": "detector", "initial": False,
                         "device": self._device_label,
+                        "input_size": getattr(self._detector, "size", None),
                         "reason": self._reason(self._detector),
                     })
             if prompts is not None and self._detector is not None:
@@ -284,9 +312,20 @@ class DetectorWorker(_WorkerBase):
             self.worker_error.emit(f"Detector загвар ачаалсангүй: {type(exc).__name__}: {exc}")
             return False
         self._device_label = getattr(self._detector, "device_label", "CPU")
+        with self._settings_lock:
+            interval = self._pending_interval
+            self._pending_interval = None
+        setter = getattr(self._detector, "set_detector_interval", None)
+        if interval is not None and setter is not None:
+            try:
+                setter(int(interval))
+            except Exception as exc:
+                self.worker_error.emit(
+                    f"Detector интервал алдаа: {type(exc).__name__}: {exc}")
         self.model_loaded.emit({
             "kind": "detector", "initial": True,
             "device": self._device_label,
+            "input_size": getattr(self._detector, "size", None),
             "reason": self._reason(self._detector),
         })
         return True
@@ -332,6 +371,7 @@ class DetectorWorker(_WorkerBase):
             self.result_ready.emit(DetectorResult(
                 job=job, detections=tuple(detections), latency_ms=latency,
                 generation=job.generation,
+                ran_detection=bool(getattr(self._detector, "last_ran_detection", True)),
             ))
             self.job_finished.emit(job)
         self._mailbox.close()
@@ -373,6 +413,10 @@ class DepthWorker(_WorkerBase):
 
     def wake(self):
         self._mailbox.wake()
+
+    def request_reset(self):
+        """Reset cached depth before the next processed depth frame."""
+        self._mailbox.request_reset()
 
     def _drop(self):
         with self._drop_lock:
@@ -859,6 +903,12 @@ class WriterWorker(_WorkerBase):
         self._queue = deque()
         self.dropped = 0
         self.written = 0
+
+    def request_reset(self):
+        """Mark the next delivered frame as a discontinuity without queueing it."""
+        with self._condition:
+            self._pending_reset = True
+            self._condition.notify_all()
 
     def wake(self):
         with self._condition:

@@ -53,9 +53,14 @@ def measure(detections, depth, k, smoothing, sampling):
         track_id = int(det.track_id)
         m = smoothing.update(track_id, value)
         measurements[track_id] = m
-        objects.append({"track_id": track_id, "label": det.label, "confidence": float(det.confidence),
-                            "box": list(map(float, det.box)), "xyz_m": [m.x, m.y, m.z],
-                            "distance_m": m.distance_m, "width_cm": m.width_cm, "height_cm": m.height_cm})
+        objects.append({
+            "track_id": track_id, "label": det.label,
+            "confidence": float(det.confidence),
+            "box": list(map(float, det.box)), "xyz_m": [m.x, m.y, m.z],
+            "distance_m": m.distance_m, "width_cm": m.width_cm,
+            "height_cm": m.height_cm,
+            "predicted": bool(getattr(det, "predicted", False)),
+        })
     smoothing.retain([d.track_id for d in detections])
     pairs = [{"ids": [a, b], "distance_m": distance_3d(measurements[a], measurements[b])}
              for a, b in combinations(measurements, 2)]

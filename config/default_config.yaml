@@ -6,7 +6,12 @@ camera_width: 640
 camera_height: 480
 detector:
   backend: openvino
-  device: CPU
+  # GPU нь хэмжилтээр CPU-ээс хурдан (PLANS.md); GPU байхгүй бол Runtime
+  # автоматаар CPU руу шилжиж, шалтгааныг HUD/status bar-д харуулна.
+  device: GPU
+  # Энэ IR-ийг GPU дээр default FP16-аар ажиллуулахад гаралт бүхэлдээ NaN
+  # болсон тул detector-т f32 шаардана. Depth default precision-оо хадгална.
+  precision: f32
   prompts: [cup, phone, laptop]
   dynamic_fallback: false
   weights: models/yolov8s-worldv2.pt
@@ -14,6 +19,9 @@ detector:
   onnx_path: models/detector.onnx
   image_size: 640
   confidence: 0.1
+  # 1 = кадр бүрт; 2–3 = хооронд нь tracker таамаглал (хурдан).
+  detector_every_n_frames: 1
+  max_predict_frames: 6
   # Detector руу өгөхөөс өмнө кадрыг жижигрүүлэх (1.0 = идэвхгүй).
   downscale: 1.0
 depth:

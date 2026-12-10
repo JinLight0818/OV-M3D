@@ -166,7 +166,7 @@ def detector_setup(monkeypatch, tmp_path):
     dynamic = Mock()
     world = Mock(return_value=dynamic)
     monkeypatch.setitem(sys.modules, "ultralytics", SimpleNamespace(YOLOWorld=world))
-    monkeypatch.setattr(detector, "ByteTrack", lambda: tracker)
+    monkeypatch.setattr(detector, "ByteTrack", lambda **_kwargs: tracker)
 
     path = tmp_path / "detector.xml"
     path.with_suffix(".labels.json").write_text('["cup", "phone"]', encoding="utf-8")
@@ -215,8 +215,8 @@ def test_detector_shape_empty_and_subset(detector_setup):
     assert tracks[0].track_id == 7
 
     runtime.shape = (1, 3, 128, 128)
-    with pytest.raises(ValueError):
-        detector.Detector(config)
+    resized = detector.Detector(config)
+    assert resized.input_size == 128
 
 
 def test_detector_device_label(detector_setup):
@@ -262,6 +262,20 @@ def test_detector_downscale_preserves_original_box_and_validates(detector_setup)
             model.set_downscale(value)
 
 
+def test_detector_downscale_maps_letterboxed_box_exactly(detector_setup):
+    config, runtime, _tracker, _, _ = detector_setup
+    model = detector.Detector(config)
+    model.set_downscale(0.5)
+    # Source 100x80 -> downscaled 50x40 -> letterboxed to 64x64 with top=6.
+    # The fake network box is centred at (32, 32) in the 64x64 tensor.
+    frame = np.zeros((80, 100, 3), np.uint8)
+    runtime.return_value = np.zeros((1, 6, 20), dtype=np.float32)
+    runtime.return_value[0, :, 5] = [32, 32, 16, 12, 0.95, 0.85]
+    tracks = model.detect(frame, track=False)
+    assert len(tracks) == 1
+    assert tracks[0].box == pytest.approx((37.5, 31.372549, 62.5, 50.196078))
+
+
 def test_depth_frame_interval_setter(monkeypatch):
     runtime = Mock(shape=(1, 3, 28, 42))
     runtime.return_value = np.full((1, 28, 42), 2., dtype=np.float32)
@@ -279,3 +293,117 @@ def test_depth_frame_interval_setter(monkeypatch):
     for value in (0, 11, True, "x"):
         with pytest.raises(ValueError):
             model.set_frame_interval(value)
+
+
+def test_detector_interval_predicts_and_forces_after_reset(monkeypatch, tmp_path):
+    path = tmp_path / "detector.xml"
+    path.touch()
+    path.with_suffix(".labels.json").write_text('["cup", "phone"]', encoding="utf-8")
+    runtime = Mock(shape=(1, 3, 64, 64))
+    runtime.return_value = np.array(
+        [[[32.0], [32.0], [16.0], [12.0],  [0.95], [0.95]]], dtype=np.float32
+    )
+    monkeypatch.setattr(detector, "Runtime", lambda config: runtime)
+    model = detector.Detector({
+        "backend": "openvino", "ir_path": path, "prompts": ["cup"],
+        "detector_every_n_frames": 2, "max_predict_frames": 6,
+    })
+    frame = np.zeros((32, 64, 3), np.uint8)
+    first = model.detect(frame)
+    skipped = model.detect(frame)
+    second = model.detect(frame)
+    assert runtime.call_count == 2
+    assert first and not first[0].predicted
+    assert skipped and skipped[0].predicted
+    assert second and not second[0].predicted
+    assert {item.track_id for item in (first[0], skipped[0], second[0])} == {1}
+    assert model.last_ran_detection is True
+
+    model.reset()
+    forced = model.detect(frame)
+    assert runtime.call_count == 3
+    assert forced and not forced[0].predicted
+    assert model.detect(frame)[0].predicted is True
+    model.set_prompts(["phone"])
+    after_prompt = model.detect(frame)
+    assert runtime.call_count == 4
+    assert after_prompt and not after_prompt[0].predicted
+
+
+def test_detector_rejects_non_square_ir_input(monkeypatch, tmp_path):
+    path = tmp_path / "detector.xml"
+    path.touch()
+    path.with_suffix(".labels.json").write_text('["cup"]', encoding="utf-8")
+    runtime = Mock(shape=(1, 3, 64, 32))
+    monkeypatch.setattr(detector, "Runtime", lambda config: runtime)
+    with pytest.raises(ValueError, match="квадрат"):
+        detector.Detector({
+            "backend": "openvino", "ir_path": path, "prompts": ["cup"],
+        })
+
+
+def test_detector_falls_back_when_gpu_output_is_not_finite(monkeypatch, tmp_path):
+    class NaNThenFinite:
+        shape = (1, 3, 64, 64)
+        device = "GPU"
+        fallback_reason = ""
+
+        def __init__(self):
+            self.calls = 0
+
+        def __call__(self, _tensor):
+            self.calls += 1
+            if self.calls == 1:
+                return np.full((1, 6, 1), np.nan, dtype=np.float32)
+            return np.array(
+                [[[32.0], [32.0], [16.0], [12.0], [0.95], [0.85]]],
+                dtype=np.float32,
+            )
+
+        def switch_to_cpu(self, reason):
+            self.device = "CPU"
+            self.fallback_reason = str(reason)
+
+    runtime = NaNThenFinite()
+    path = tmp_path / "detector.xml"
+    path.touch()
+    path.with_suffix(".labels.json").write_text('["cup", "phone"]', encoding="utf-8")
+    monkeypatch.setattr(detector, "Runtime", lambda _config: runtime)
+    model = detector.Detector({
+        "backend": "openvino", "device": "GPU", "ir_path": path,
+        "prompts": ["cup"],
+    })
+    detections = model.detect(np.zeros((32, 64, 3), np.uint8), track=False)
+    assert detections and detections[0].label == "cup"
+    assert runtime.calls == 2
+    assert model.device_label == "CPU (OpenVINO)"
+    assert "NaN" in model.fallback_reason
+
+
+def test_runtime_precision_hint_is_applied_only_on_gpu(monkeypatch, tmp_path):
+    factory = Mock()
+    compiled = factory.return_value.compile_model.return_value
+    compiled.input.return_value.shape = (1, 3, 28, 42)
+    monkeypatch.setitem(sys.modules, "openvino", SimpleNamespace(Core=factory))
+    model_path = tmp_path / "model.xml"
+    model_path.touch()
+
+    Runtime({
+        "backend": "openvino", "device": "GPU", "ir_path": model_path,
+        "precision": "f32",
+    })
+    options = factory.return_value.compile_model.call_args.args[2]
+    assert options["INFERENCE_PRECISION_HINT"] == "f32"
+
+    Runtime({
+        "backend": "openvino", "device": "CPU", "ir_path": model_path,
+        "precision": "f32",
+    })
+    options = factory.return_value.compile_model.call_args.args[2]
+    assert "INFERENCE_PRECISION_HINT" not in options
+
+    with pytest.raises(ValueError):
+        Runtime({
+            "backend": "openvino", "device": "GPU", "ir_path": model_path,
+            "precision": "int8",
+        })

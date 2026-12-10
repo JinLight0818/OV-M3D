@@ -8,3 +8,5 @@
 - Multi-step work follows `.agent/PLANS.md`. Done = tests green + PLANS.md updated.
 - Never claim hardware paths (iPhone, USB, iGPU) work without a recorded manual check; mark them UNVERIFIED.
 - Never run sudo or change system config from scripts; print the commands instead.
+- Every performance claim needs a recorded benchmark; no guessing.
+- Skipped-frame tracking must never reuse tracks after a discontinuity, prompt change or source change.

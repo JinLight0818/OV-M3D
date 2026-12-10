@@ -56,6 +56,8 @@ class ControlsPanel(QWidget):
     seek_requested = Signal(int)
     prompts_applied = Signal(object)
     confidence_changed = Signal(float)
+    detector_interval_changed = Signal(int)
+    detector_device_changed = Signal(str)
     detector_model_applied = Signal(str)
     depth_device_changed = Signal(str)
     depth_model_applied = Signal(str)
@@ -196,6 +198,19 @@ class ControlsPanel(QWidget):
         form.addRow("", self.prompt_apply_button)
         self.confidence_spin = _spin(0.01, 1.0, 0.1, 0.01)
         form.addRow("Confidence", self.confidence_spin)
+        self.detector_interval_spin = QSpinBox()
+        self.detector_interval_spin.setRange(1, 10)
+        self.detector_interval_spin.setValue(1)
+        self.detector_interval_spin.setToolTip(
+            "Detector-ийг хэдэн кадр тутамд бүрэн ажиллуулах вэ; хооронд нь track таамаглана.")
+        form.addRow("Detector алхам", self.detector_interval_spin)
+        self.detector_interval_spin.valueChanged.connect(
+            self.detector_interval_changed.emit)
+        self.detector_device_combo = QComboBox()
+        self.detector_device_combo.addItems(("CPU", "GPU"))
+        form.addRow("Detector төхөөрөмж", self.detector_device_combo)
+        self.detector_device_combo.currentTextChanged.connect(
+            self.detector_device_changed.emit)
         path_row = QHBoxLayout()
         self.detector_path_edit = QLineEdit()
         self.detector_path_edit.setPlaceholderText("models/detector.xml")
@@ -492,6 +507,11 @@ class ControlsPanel(QWidget):
         self.depth_interval_spin.setValue(int(value))
         self.depth_interval_spin.blockSignals(False)
 
+    def set_detector_interval(self, value):
+        self.detector_interval_spin.blockSignals(True)
+        self.detector_interval_spin.setValue(int(value))
+        self.detector_interval_spin.blockSignals(False)
+
     def set_detector_downscale(self, value):
         index = self.detector_downscale_combo.findData(float(value))
         index = max(index, 0)
@@ -563,6 +583,11 @@ class ControlsPanel(QWidget):
     def set_detector_path(self, path):
         self.detector_path_edit.setText(str(path))
 
+    def set_detector_device(self, device):
+        self.detector_device_combo.blockSignals(True)
+        self.detector_device_combo.setCurrentText(str(device))
+        self.detector_device_combo.blockSignals(False)
+
     def set_depth_device(self, device):
         self.depth_device_combo.blockSignals(True)
         self.depth_device_combo.setCurrentText(device)
@@ -630,8 +655,10 @@ class ControlsPanel(QWidget):
         for obj in objects:
             row = self.objects_table.rowCount()
             self.objects_table.insertRow(row)
+            predicted = bool(obj.get("predicted", False))
             values = (
-                obj["track_id"], obj["label"],
+                f"{obj['track_id']} (P)" if predicted else obj["track_id"],
+                f"{obj['label']} · таамаглал" if predicted else obj["label"],
                 "—" if obj.get("distance_m") is None else f"{obj['distance_m']:.2f}",
                 "—" if obj.get("width_cm") is None else f"{obj['width_cm']:.1f}",
                 "—" if obj.get("height_cm") is None else f"{obj['height_cm']:.1f}",
@@ -669,7 +696,8 @@ class ControlsPanel(QWidget):
                         depth_index, dropped=0, measurement_index=None, *,
                         detector_device=None, source_fps=None, frame_age_ms=None,
                         capture_ms=None, measure_ms=None, render_ms=None,
-                        end_to_end_ms=None, fallback_reason=None):
+                        end_to_end_ms=None, fallback_reason=None,
+                        detector_fps=None, display_fps=None):
         depth_text = f"Depth төхөөрөмж: {device}"
         if detector_device:
             depth_text = f"Detector: {detector_device} · {depth_text}"
@@ -684,12 +712,15 @@ class ControlsPanel(QWidget):
         def number(value):
             return "—" if value is None else f"{float(value):.1f}"
         source = "—" if source_fps is None else f"{float(source_fps):.1f}"
+        detector_rate = "—" if detector_fps is None else f"{float(detector_fps):.1f}"
+        display_rate = "—" if display_fps is None else f"{float(display_fps):.1f}"
         age_ms = "—" if frame_age_ms is None else f"{float(frame_age_ms):.0f}"
         self.timing_label.setText(
             f"Timing: capture {number(capture_ms)} · detector {number(detector_ms)} · "
             f"depth {number(depth_ms)} · measure {number(measure_ms)} · "
             f"render {number(render_ms)} · E2E {number(end_to_end_ms)} ms\n"
-            f"Эх {source} fps · frame age {age_ms} ms · drop {dropped}")
+            f"Эх {source} fps · Detector {detector_rate} fps · "
+            f"Display {display_rate} fps · frame age {age_ms} ms · drop {dropped}")
         self.set_fallback_reason(fallback_reason)
 
     def set_fallback_reason(self, reason):

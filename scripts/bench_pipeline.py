@@ -12,7 +12,9 @@ prints the export command and exits 1.
 import sys
 import time
 from argparse import ArgumentParser
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 
 import cv2
 import numpy as np
@@ -81,11 +83,16 @@ def main(argv=None):
                         help="Хэмжих давталтын тоо (default: 30)")
     parser.add_argument("--warmup", type=int, default=3,
                         help="Эхлэхээс өмнөх warmup давталт (default: 3)")
+    parser.add_argument("--detector-device", default="CPU",
+                        choices=("AUTO", "CPU", "GPU"),
+                        help="Detector-ийн OpenVINO төхөөрөмж")
     parser.add_argument("--depth-device", default="CPU",
                         choices=("AUTO", "CPU", "GPU"),
                         help="Гүний OpenVINO төхөөрөмж")
     parser.add_argument("--detector-downscale", type=float, default=1.0,
                         help="Detector-ийн өмнөх 0.25–1.0 жижигрүүлэлт")
+    parser.add_argument("--detector-interval", type=int, default=1,
+                        help="Detector бүрэн ажиллах кадрын алхам (1–10)")
     parser.add_argument("--config", type=Path,
                         default=ROOT / "config" / "default_config.yaml")
     args = parser.parse_args(argv)
@@ -95,6 +102,8 @@ def main(argv=None):
         parser.error("--frames >= 1, --warmup >= 0 байна.")
     if not 0.25 <= args.detector_downscale <= 1.0:
         parser.error("--detector-downscale 0.25–1.0 байна.")
+    if not 1 <= args.detector_interval <= 10:
+        parser.error("--detector-interval 1–10 байна.")
     if not args.config.is_file():
         parser.error(f"Тохиргоо олдсонгүй: {args.config}")
 
@@ -115,9 +124,10 @@ def main(argv=None):
     detector_config.update({
         "ir_path": str(_resolve_path(detector_config["ir_path"])),
         "backend": "openvino",
-        "device": "CPU",
+        "device": args.detector_device,
         "dynamic_fallback": False,
         "downscale": args.detector_downscale,
+        "detector_every_n_frames": args.detector_interval,
     })
     depth_config.update({
         "ir_path": str(_resolve_path(depth_config["ir_path"])),
@@ -137,22 +147,62 @@ def main(argv=None):
 
     detector_stats = TimingSeries(1000)
     depth_stats = TimingSeries(1000)
+    detector.reset()
     for index in range(args.warmup):
         frame = frames[index % len(frames)]
-        detector.detect(frame, track=False)
+        detector.detect(frame, track=True)
         depth.estimate_raw(frame, index + 1)
     for index in range(args.frames):
         frame = frames[index % len(frames)]
         started = time.perf_counter()
-        detector.detect(frame, track=False)
+        detector.detect(frame, track=True)
         detector_stats.add((time.perf_counter() - started) * 1000.0)
         started = time.perf_counter()
         depth.estimate_raw(frame, args.warmup + index + 1)
         depth_stats.add((time.perf_counter() - started) * 1000.0)
 
+    combined_fps = 0.0
+    try:
+        detector.reset()
+        depth.reset()
+        barrier = Barrier(2)
+        errors = []
+
+        def run_detector():
+            try:
+                barrier.wait(timeout=10)
+                for index in range(args.frames):
+                    detector.detect(frames[index % len(frames)], track=True)
+            except Exception as exc:  # benchmark boundary: report and fail clearly
+                errors.append(f"detector: {type(exc).__name__}: {exc}")
+
+        def run_depth():
+            try:
+                barrier.wait(timeout=10)
+                for index in range(args.frames):
+                    depth.estimate_raw(
+                        frames[index % len(frames)],
+                        args.warmup + args.frames + index + 1,
+                    )
+            except Exception as exc:  # benchmark boundary
+                errors.append(f"depth: {type(exc).__name__}: {exc}")
+
+        started = time.perf_counter()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(run_detector), pool.submit(run_depth)]
+            for future in futures:
+                future.result()
+        elapsed = max(1e-6, time.perf_counter() - started)
+        if errors:
+            print("Concurrent benchmark failed: " + "; ".join(errors), file=sys.stderr)
+        else:
+            combined_fps = args.frames / elapsed
+    except Exception as exc:
+        print(f"Concurrent benchmark failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+
     detector_actual = detector.device_label
     depth_actual = depth.device
-    print(f"Detector requested: CPU · actual: {detector_actual}")
+    print(f"Detector requested: {args.detector_device} · actual: {detector_actual}")
     print(f"Depth requested: {args.depth_device} · actual: {depth_actual}")
     if detector.fallback_reason:
         print(f"Detector fallback: {detector.fallback_reason}")
@@ -160,9 +210,11 @@ def main(argv=None):
         print(f"Depth fallback: {depth.fallback_reason}")
     print(_summary_line("Detector", detector_stats.summary()))
     print(_summary_line("Depth", depth_stats.summary()))
+    print(f"Combined pipeline: {combined_fps:6.2f} FPS (concurrent, {args.frames} frames)")
     print(
         f"Frames: {len(frames)} source, {args.frames} measured, "
-        f"{args.warmup} warmup; detector downscale {args.detector_downscale:.2f}×"
+        f"{args.warmup} warmup; detector interval {args.detector_interval}, "
+        f"downscale {args.detector_downscale:.2f}×"
     )
     print("Энэ нь зөвхөн inference-ийн хурд; кабель/Wi-Fi хоцролтыг HUD-ийн "
           "frame age болон MANUAL_CHECKS-аар харьцуулна уу.")

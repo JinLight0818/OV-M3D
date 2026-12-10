@@ -1,153 +1,126 @@
-# OV-M3D Desktop — iPhone USB-C ба гүйцэтгэлийн тайлан
+# OV-M3D desktop — detector хурдатгалын тайлан
 
-## Товч дүгнэлт
+Салбар: `iphone-app`. Энэ ажлаар зөвхөн Python desktop апп өөрчлөгдсөн;
+Swift/iOS файлд хүрээгүй. Бүх хурдны тоо нь
+`scripts/bench_pipeline.py`-ийн бодит гаралтаас авсан бөгөөд түүхий
+команд/тоонууд `.agent/PLANS.md`-д бүрэн байна.
 
-`iphone-app` branch дээр Python desktop апп-д iPhone-ыг USB-C кабелиар
-холбох туслах скрипт, DroidCam Wi-Fi/USB preset, sysfs камерын жагсаалт,
-latest-frame latency HUD, per-stage timing, GPU fallback-ийн шалтгаан,
-CPU/GPU benchmark болон хэмжилт идэвхгүй горимыг нэмсэн. Swift/iOS файлуудыг
-хөндөөгүй.
+## Дүгнэлт
 
-USB/DroidCam/iGPU-ийн physical зам бодитоор ажиллаж байгааг энд баталж
-чадахгүй. Энэ орчинд iPhone, USB-C кабель, DroidCam төхөөрөмж байхгүй.
-Тиймээс тэдгээрийг **UNVERIFIED** гэж тодорхой тэмдэглэсэн.
+Detector-ийг GPU дээр ажиллуулж, кадр алгасах үед ByteTrack таамаглал
+ашиглах боломж нэмэгдлээ. Хэмжилтээр **default pipeline 4.43 FPS-ээс
+7.01 FPS болж (1.58×)**, detector-ийн өөрийн дундаж хугацаа **293.3 ms-ээс
+56.8 ms болж (5.2×)** буурсан. Default detector төхөөрөмж CPU-ээс GPU болсон;
+GPU байхгүй эсвэл GPU гаралт NaN/Inf бол OpenVINO автоматаар CPU руу шилжиж,
+шалтгааныг HUD/status bar-д харуулна. GPU дээр энэ IR-ийн FP16 гаралт
+бүхэлдээ NaN болсон тул detector нь `precision: f32` ашиглана; depth нь
+өөрийн default precision-оо хадгална.
 
-## Автоматаар батлагдсан
+## Өмнө / дараа
 
-- `QT_QPA_PLATFORM=offscreen .venv-desktop/bin/python -m pytest -q` —
-  **126 passed**.
-- `ruff check src tests scripts/bench_pipeline.py` — **All checks passed**
-  (ruff 0.17.6).
-- `bash -n scripts/iphone_usb.sh` — syntax OK.
-- `shellcheck scripts/iphone_usb.sh scripts/fetch_models.sh` — clean
-  (ShellCheck 0.11.0).
-- `scripts/bench_pipeline.py --help` — exit 0.
-- Загвар дутуу үед bench скрипт export командыг хэвлэж exit 1 болохыг тестээр
-  шалгасан.
-- `ov-m3d-desktop --self-test` offscreen — MainWindow/Detector/Depth OK.
-- Sysfs fake directory-ээр `/dev/video*` нэр, `CAP_V4L2` + MJPG + buffer=1,
-  preset/QSettings, camera coalescing, frame age/FPS/drop HUD, detection-only
-  mode, fallback reason, timing aggregation-ийг fake source-уудаар шалгасан.
-- `apt-cache` шалгалт: `idevice_id` → `libimobiledevice-utils`,
-  `iproxy` → `libusbmuxd-tools`, `usbmuxd` суусан. USB командууд энд байхгүй
-  үед скрипт sudo ажиллуулахгүйгээр зөв apt мөрийг хэвлэж exit 2 болсныг
-  ажиллуулж шалгасан.
+Нэг эх зураг (`assets/docs/indoor_cup_desk.png`), 3 warmup + 50 хэмжсэн кадр,
+3 удаагийн ажиллуулгын медиан:
 
-## Гүйцэтгэлийн анхны дүгнэлт
-
-`scripts/bench_pipeline.py`-г энэ орчин дээр бодит OpenVINO IR-үүдээр
-(5 measured frame + 1 warmup, `assets/docs/indoor_cup_desk.png`) ажиллуулсан.
-Энэ нь iPhone эсвэл physical гараар хийсэн шалгалт биш:
-
-| Хэсэг | Mean | p95 | FPS |
+| Тохиргоо | Detector mean / p95 | Depth mean / p95 | Concurrent pipeline |
 |---|---:|---:|---:|
-| Detector CPU | 278.7 ms | 385.3 ms | ~3.6 |
-| Depth CPU | 544.9 ms | 754.7 ms | ~1.8 |
-| Depth GPU (OpenVINO) | 111.0 ms | 116.5 ms | ~9.0 |
+| Өмнө: CPU detector + GPU depth, алхам 1 | 293.3 / 330.3 ms | 115.1 / 123.1 ms | 4.43 FPS |
+| Дараа: GPU detector + GPU depth, алхам 1 | 56.8 / 60.4 ms | 100.3 / 109.2 ms | 7.01 FPS |
+| Нэмэлт: CPU detector + GPU depth, алхам 2 | 145.0 / 333.1 ms | 109.3 / 120.2 ms | 7.74 FPS |
+| Нэмэлт: GPU detector + GPU depth, алхам 2 | 28.6 / 60.0 ms | 102.3 / 112.8 ms | 8.17 FPS |
 
-Ижил process дээр GPU depth ашигласан detector хэмжилт 358.3 ms байсан ч
-detector нь CPU дээр ажилладаг. Дүгнэлт: **Wi-Fi/кабель хоцролтоос гадна
-локал inference өөрөө аль хэдийн ноцтой bottleneck байж болно**. Default
-`depth_every_n_frames`-ийг 2-оос 4 болгож, CPU үед 4–6 сонгохыг UI болон
-зааварт тусгасан. GPU-ийн бодит production гүйцэтгэл, iGPU зам нь
-**UNVERIFIED**; physical шалгалтаар дахин батална.
+Тайлбар:
 
-## UNVERIFIED hardware замууд
+- Detector CPU-ийн 145.0 ms нь бүрэн detector болон хямд predicted кадруудын
+  холимог; бүрэн detector-ийн p95 (333 ms) өөрчлөгдөөгүй.
+- GPU+GPU үед detector алхам 2 нь бага зэрэг нэмэгдэл өгсөн (7.01 → 8.17),
+  гэхдээ default алхам 1 хэвээр; хэрэглэгч UI-ээс сонгоно.
+- `--detector-downscale 0.5` нь IR-ийн 640×640 оролтыг өөрчлөхгүй; combined
+  7.23 FPS нь 7.01 медианаас тогтвортой ялгаагүй тул default 1.0.
 
-- `usbmuxd` + `iproxy`-оор iPhone дээрх DroidCam-ын 4747 порт руу хүрэх эсэх.
-- iPhone Trust/pairing, кабель, usbmuxd udev/service.
-- Браузераар `http://127.0.0.1:4747/video` видео тогтвортой урсах эсэх.
-- DroidCam Linux client-ийн iOS USB + v4l2loopback path B.
-- Physical V4L2 камер, iGPU, thermal, бодит Wi-Fi vs USB frame age/FPS.
-- Эдгээрийг `MANUAL_CHECKS.md`-ийн 1–7 дарааллаар шалгаж, үр дүнг бичнэ.
+## Хийсэн өөрчлөлт
 
-## Гол шийдвэрүүд
+1. **Detector алхам / predicted tracking (M1).**
+   `detector_every_n_frames` (1–10, default 1), `max_predict_frames` (default
+   6). Алгассан кадрт ByteTrack-ийн байнгын хурдны таамаглал ажиллаж, track
+   ID/ангилал хадгалагдана. Таамагласан хайрцаг тасархай шар, жагсаалтад
+   `(P)`/`таамаглал`, JSON-д `"predicted": true`. Хүрээнээс гарсан эсвэл
+   6-аас олон таамагласан track унана. Discontinuity, prompt солих, эх
+   сурвалж солих үед дараагийн кадр заавал бүрэн detector ажиллуулна.
+2. **IR оролтын хэмжээ (M2).**
+   `python -m src.models.export_openvino --only detector --imgsz 320` нь
+   `models/detector_320.xml` (мөн `.onnx`, `.labels.json`) үүсгэнэ; `--imgsz`
+  гүй үед хуучин `models/detector.xml` зам хэвээр. `Detector` IR-ийн бодит
+   оролтыг уншиж, HUD `Detector: GPU · 320px` гэж харуулна.
+   `scripts/compare_detector_sizes.py` нь боломжтой IR-үүдийг ижил зураг дээр
+   detections/mean confidence/latency-аар харьцуулна; зураг, загвар, labels
+   байхгүй эсвэл загвар ачаалагдахгүй бол алгасна.
+3. **Detector CPU/GPU (M3).**
+   GUI-д `Detector төхөөрөмж` сонголт нэмэгдэж, одоо байгаа shared `ov.Core`,
+   cache, per-worker compiled runtime-ийг ашиглана. GPU дээр FP16 гаралт
+   бүхэлдээ NaN болсон тул detector нь `precision: f32`; гаралт NaN/Inf
+   хэвээр бол эсвэл compile/inference алдаа гарвал CPU руу шилжиж,
+   `GPU→CPU: ...` шалтгааныг харуулна. Default GPU болсон.
+4. **Pipeline (M4).**
+   Capture/stream нь хамгийн шинэ кадрыг л үлдээдэг, detector mailbox нь
+   capacity-1. HUD-д `Detector … fps` ба `Display … fps` тусдаа харагдана.
+   Downscale нь undistort-ийн дараа хийгдэж, letterbox-ийн дараах хайрцгийг
+   эх кадрын координат руу яг буцаадаг нь тестээр батлагдсан.
+5. **Хэмжилтийн хэрэгсэл.**
+   `scripts/bench_pipeline.py` нь `--detector-device`, `--detector-interval`,
+   concurrent detector+depth FPS-ийг дэмжинэ. README-д “Хурдасгах” хэсэг,
+   MANUAL_CHECKS-д desktop speed/tracking шалгалтууд нэмэгдсэн.
 
-1. Path A-г хамгийн бага кодын зам гэж сонгосон: одоогийн HTTP video reader
-   хэвээр, зөвхөн USB TCP tunnel. Гэхдээ хүрэх эсэх нь бодит шалгалтаас
-   хамаарна.
-2. Скрипт нь sudo ажиллуулахгүй. `libimobiledevice-utils` ба
-   `libusbmuxd-tools` гэсэн багцын нэрийг apt-cache-аар шалгаж, зөвхөн
-   хэрэглэгчид хэвлэнэ.
-3. Camera picker нь `/sys/class/video4linux/*/name`-ыг уншина; sysfs байхгүй
-   үед index-ийн fallback. Linux дээр `CAP_V4L2`, MJPG, сонгосон resolution,
-   `CAP_PROP_BUFFERSIZE=1`.
-4. Wi-Fi (DroidCam), iPhone USB (127.0.0.1:4747), Custom preset нэмж, сүүлийн
-   сонголтыг QSettings-д хадгална. URL-ийн userinfo/query/fragment хуучин
-   redaction хэвээр.
-5. URL болон camera source хоёуланд нь capacity-1 latest-frame coalescing
-   ашиглана. Source FPS, frame age ms, dropped frames-ыг HUD-д харуулна.
-6. Timing-ийг immutable `Frame`/`FrameJob` timestamp-аар дамжуулж, GUI thread
-   дээр source-ийн mutable талбарыг уншихгүй.
-7. `DepthEstimator`/`Runtime` нь GPU→CPU fallback-ийн exception текстийг
-   хадгалж, worker → HUD/status bar/log руу дамжуулна.
-8. `Идэвхгүй хэмжилт` үед detector ажиллаж, detection-only box гарна; depth
-   ажил илгээхгүй, ирсэн depth-ийг алгасна.
-9. CPU default depth interval 4. Detector downscale 0.75×/0.5× нь зөвхөн
-   preprocessing-ийг багасгана; model input 640 хэвээр гэдгийг docs-д
-   тодорхой бичсэн.
-10. 66 pre-existing ruff issue-ийг safe/unsafe auto-fix болон зөвхөн
-    worker-boundary broad exception/ValueError contract-д зориулсан
-    `BLE001`/`TRY004` lint config-оор цэвэрлэсэн.
+## Баталгаажуулалт
+
+- `QT_QPA_PLATFORM=offscreen .venv-desktop/bin/python -m pytest -q`:
+  **149 passed**.
+- `ruff check src tests scripts/bench_pipeline.py scripts/compare_detector_sizes.py`:
+  **clean**.
+- `shellcheck -S warning scripts/*.sh`: **clean**.
+- Benchmark: CPU/GPU detector ба depth, 50 кадр, 3 удаа; concurrent pipeline
+  FPS бүртгэгдсэн (дэлгэрэнгүй `.agent/PLANS.md`).
+- Автомат тестээр батлагдсан: track prediction/age reset, discontinuity
+  reset, dashed box, JSON `predicted`, IR input size, export нэр/default зам,
+  compare script-ийн skip, HUD detector/display FPS, downscale/letterbox
+  mapping, undistort дараалал, newest-frame mailbox.
+- `assets/docs/indoor_cup_desk.png` дээр CPU ба GPU (f32) detector ижил 3
+  илрүүлэлт, label, box, confidence өгсөн (`cup` 0.385, `laptop` 0.215,
+  `phone` 0.514). GPU FP16 нь бүхэлдээ NaN өгсөн.
+
+## UNVERIFIED (гараар шалгах)
+
+Дараах зүйлсийг энэ орчинд бодит камер/дэлгэцгүй тул **UNVERIFIED** гэж
+тэмдэглэв. Алхам бүр `MANUAL_CHECKS.md`-ийн 11-р хэсэгт байна.
+
+- Бодит камер/iPhone/USB/DroidCam-аас ирэх кадр дээрх track тогтвортой байдал,
+  dashed predicted box-ийн харагдац, хайрцгийн объекттой давхцал.
+- 10 минутын thermal/continuous ажиллагаа, GPU throttle.
+- Пайплайны HUD/display FPS-ийн бодит дэлгэц дээрх утга.
+- Бодит камерын кадр дээрх CPU vs GPU detector-ийн хайрцгийн IoU/ангиллын
+  харьцуулалт (статик sample дээр ижил 3 илрүүлэлт гарсан).
+- Тухайн хэрэглэгчийн машин дээрх GPU plugin/fallback зан төлөв (энд
+  OpenVINO GPU нь бодит төхөөрөмжөөр ачаалагдсан ч энэ нь зөвхөн энэ орчин).
 
 ## Хэрэглэгчийн эхний 3 алхам
 
-1. **Утас ба багц бэлтгэх.**
+1. **Шинэ default-оор ажиллуулна.**
    ```bash
-   sudo apt install libimobiledevice-utils libusbmuxd-tools
-   systemctl status usbmuxd
-   idevice_id -l
+   git switch iphone-app
+   QT_QPA_PLATFORM=offscreen .venv-desktop/bin/python -m pytest -q
+   .venv-desktop/bin/python -m src.ui.desktop
    ```
-   iPhone-оо нээж, USB-C кабелиар холбож, **Trust this computer** дарна.
-   `idevice_id -l` хоосон бол кабель/Trust/usbmuxd-ийг шалгана.
-
-2. **Tunnel нээж, браузераар батлах.**
-   ```bash
-   scripts/iphone_usb.sh 4747 4747
-   ```
-   Скрипт `PROBE: OK` ба `http://127.0.0.1:4747/video` хэвлэнэ. Браузераар
-   энэ URL-ыг нээж, видео тогтвортой урсаж байгааг батална. Энэ алхам
-   UNVERIFIED; browser амжилттай болсны дараа л апп-д оруулна.
-
-3. **Апп ба benchmark.**
-   ```bash
-   QT_QPA_PLATFORM=xcb .venv-desktop/bin/ov-m3d-desktop
-   ```
-   **Stream preset → iPhone USB (127.0.0.1:4747)** → Connect. HUD-ийн source
-   FPS/frame age/drop болон stage ms-ийг Wi-Fi үетэй харьцуулна. Дараа нь:
+   App нээгдээд HUD/status bar дээр `Detector: GPU (OpenVINO)` эсвэл
+   `GPU→CPU: ...` шалтгааныг харна.
+2. **Хурдны тоог өөрийн машин дээр батална.**
    ```bash
    .venv-desktop/bin/python scripts/bench_pipeline.py \
-     --image assets/docs/indoor_cup_desk.png --depth-device CPU
-   .venv-desktop/bin/python scripts/bench_pipeline.py \
-     --image assets/docs/indoor_cup_desk.png --depth-device GPU
+     --image assets/docs/indoor_cup_desk.png --frames 50 --warmup 3 \
+     --detector-device GPU --depth-device GPU --detector-interval 1
    ```
-   Хэрэв frame age өндөр, inference ms хэвийн бол кабель/Wi-Fi; inference ms
-   өндөр бол CPU/GPU depth interval/downscale тал руу харна. Path A болохгүй
-   бол MANUAL_CHECKS.md-ийн path B (DroidCam client → v4l2loopback) руу шилжинэ.
-
-## Файлын өөрчлөлт
-
-- `scripts/iphone_usb.sh`, `scripts/bench_pipeline.py`
-- `src/media/devices.py`, `src/media/media_source.py`
-- `src/ui/controls.py`, `src/ui/main_window.py`, `src/ui/viewport.py`,
-  `src/ui/worker.py`, `src/ui/desktop.py`
-- `src/models/runtime.py`, `src/models/detector.py`, `src/models/depth_estimator.py`
-- `src/diagnostics/timing.py`
-- `config/default_config.yaml`, `pyproject.toml` (ruff config only)
-- tests: device/sysfs, V4L2, presets, timing HUD, camera coalescing,
-  measurement-off, fallback reason, downscale, timing aggregation, bench CLI,
-  USB helper syntax/help
-- `README.md` desktop section, `MANUAL_CHECKS.md`, `README-desktop.md`,
-  `.agent/PLANS.md`, `.agent/REPORT.md`, `AGENTS.md`
-
-## Хязгаарлалт
-
-- Physical iPhone/USB/DroidCam, iGPU, V4L2 камер, browser stream,
-  hardware Trust/pairing, thermal, бодит frame age/FPS — бүгд UNVERIFIED.
-- `iproxy` зөвхөн TCP proxy; video decode/FFmpeg болон DroidCam серверын
-  бодит 4747 listening interface-аас хамаарна.
-- `droidcam-cli` iOS USB-ийн яг аргументыг official docs дээр баталж
-  чадаагүй тул таамаглаагүй; GUI client/v4l2loopback замыг ашиглана.
-- Local benchmark нь зөвхөн энэ host-ийн нэг зураг дээрх inference; iPhone
-  эсвэл хэрэглэгчийн iGPU-ийн баталгаа биш.
-- Free-account/Swift/App Store ажлын хүрээнээс гадуур.
+   Гаралтын `Detector`, `Depth`, `Combined pipeline` мөрүүдийг `.agent/PLANS.md`
+   дахь энэ орчны тоотой харьцуулна. GPU байхгүй бол `--detector-device CPU`
+   болон `--detector-interval 2`-оор харьцуулна.
+3. **Камер дээр tracking/box-оо шалгана.** `MANUAL_CHECKS.md`-ийн 11-р
+   хэсгийн дарааллаар Detector алхам 3, prompt/seek reset, downscale+undistort,
+   IR 320px HUD, 10 минутын thermal шалгалтыг хийнэ. Үр дүнг `MANUAL_CHECKS.md`
+   болон энэ тайлангийн UNVERIFIED хэсэгт тэмдэглэнэ.

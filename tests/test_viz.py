@@ -31,3 +31,16 @@ def test_render_split_empty_objects():
     assert render_frame(frame, k, [], [], 0.3).shape == (120, 160, 3)
     assert render_sidebar(depth, k, [], "fusion", 0.0, "GPU", 4.0).shape == (120, 240, 3)
     assert render_bev(k, [], "mono", 30.0, "CPU", 4.0, 160).shape == (200, 240, 3)
+
+
+def test_render_frame_marks_predicted_box_dashed():
+    frame = np.full((120, 160, 3), 10, np.uint8)
+    k = Intrinsics(80.0, 80.0, 80.0, 60.0)
+    objects = [{
+        "track_id": 2, "label": "cup", "box": [40, 30, 100, 90],
+        "xyz_m": [0.0, 0.0, 2.0], "distance_m": 2.0,
+        "width_cm": 10.0, "height_cm": 8.0, "predicted": True,
+    }]
+    rendered = render_frame(frame, k, objects, [], 0.3)
+    # PIL color "#ffd24a" appears as BGR (74, 210, 255).
+    assert np.any(np.all(rendered == np.array([74, 210, 255], np.uint8), axis=2))

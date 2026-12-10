@@ -219,6 +219,21 @@ def test_image_undistort_toggle(tmp_path):
     assert plain.undistort_active is True
 
 
+def test_image_undistort_is_applied_before_frame_is_returned(tmp_path):
+    image = np.zeros((48, 64, 3), np.uint8)
+    image[20:28, 24:40] = 255
+    path = tmp_path / "frame.png"
+    assert cv2.imwrite(str(path), image)
+    source = ImageSource(path, apply_undistort=True, apply_calibration=True,
+                         calibration=CALIBRATION)
+    source.open()
+    frame = source.read()
+    assert source._maps is not None
+    expected = cv2.remap(image, source._maps[0], source._maps[1],
+                         cv2.INTER_LINEAR)
+    np.testing.assert_array_equal(frame.bgr, expected)
+
+
 def test_camera_contract_without_hardware():
     source = CameraSource(99)
     assert source.kind == "camera"

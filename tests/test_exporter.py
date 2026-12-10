@@ -174,3 +174,18 @@ def test_export_worker_is_off_gui_thread_and_reports_result():
         assert result == ["done"]
     finally:
         assert worker.stop() is True
+
+
+def test_snapshot_keeps_additive_predicted_flag():
+    record = build_snapshot_record(
+        objects=[{
+            "track_id": 1, "label": "cup", "confidence": 0.9,
+            "box": [1, 2, 3, 4], "xyz_m": [0, 0, 2],
+            "distance_m": 2, "width_cm": 4, "height_cm": 5,
+            "predicted": True,
+        }],
+        intrinsics={"fx": 1, "fy": 1, "cx": 0, "cy": 0},
+        image_size=(10, 10),
+    )
+    assert record["objects"][0]["predicted"] is True
+    assert record["schema_version"] == 1
