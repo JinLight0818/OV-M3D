@@ -46,3 +46,16 @@ OVM3DApp/Resources/Models/*
 
 
 frozen-dist/
+
+# Real benchmark manifest/protocol and small computed artifacts only.
+# Raw datasets, reconstructed RGB videos and model weights stay local.
+!data/benchmark/
+!data/benchmark/protocol.json
+!data/benchmark/video_manifest.json
+data/benchmark/raw/
+data/benchmark/video/
+data/benchmark/**/*.tgz
+!results/benchmark/
+!results/benchmark/**
+!results/demo/
+!results/demo/**
