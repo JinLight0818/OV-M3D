@@ -1,18 +1,29 @@
 # OV-M3D
 
-> **Desktop-ийн iPhone USB-C кабель, source preset, HUD timing, CPU/GPU
-> benchmark:** [README.md-ийн Desktop хэсэг](README.md#ov-m3d-desktop-iphone-usb-c-кабелиар).
-> Бүх iPhone/USB замыг physical төхөөрөмж дээр шалгах хүртэл UNVERIFIED гэж үзнэ.
+> **Production горим: зөвхөн нэг гар утасны RGB камер (RGB-only).** ESP32, ToF,
+> LiDAR, Kinect болон гадаад зай хэмжигч production inference-д хэрэглэхгүй;
+> legacy ESP32 код default-аар унтраалттай. Утасны live холболт, бодит
+> физик зай болон iPhone app device тест нь **UNVERIFIED** хэвээр.
 
+**Open-Vocabulary RGB-only 3D Spatial Measurement**<br>
+*Гар утасны нэг RGB камераас объект таньж, метрийн monocular depth, зай,
+3D байрлал, харагдах өргөн/өндөр, pair distance болон uncertainty-г offline
+desktop дээр тооцдог систем.*
 
-**Open-Vocabulary 3D Spatial Measurement (RGB + ToF Fusion)**<br>
-*Монокуляр гүн болон ToF мэдрэгчийн нэгдэлд суурилсан дурын объектын 3D хэмжилт, хяналтын систем*
+OpenVINO, OpenCV, PySide6 болон Swift/OVM3DCore дээр ажилладаг offline-first
+систем. Үндсэн оролт нь утасны RGB camera stream (Wi-Fi MJPEG эсвэл iPhone
+USB tunnel) эсвэл утсаар бичиж авсан RGB видео replay. Камерын intrinsic
+metadata, focal length, resolution, orientation, lens/zoom л ашиглана; ARKit
+sceneDepth, smoothedSceneDepth, AVFoundation depth data, LiDAR, ToF, Kinect
+зэрэг гүний мэдрэгчийг production pipeline-д ашиглахгүй.
 
-OpenVINO, OpenCV ба PySide6 дээр ажилладаг, Open-vocabulary объект илрүүлэлт + метрийн monocular depth + optional ToF fusion-оор локал desktop дээр 3D хэмжилт хийдэг offline-first програм.
-
-Вебкам руу аяга, утас хоёрыг харуулж, `cup, phone` гэж оруулна. Програм биет бүрд дугаар оноож, камераас биет хүртэлх шулуун зай, харагдах өргөн ба өндөр, хоёр биетийн хоорондох орон зайн зайг харуулна. Өнгөт дүрсийг дангаар нь ашиглах эсвэл ESP32 (мэдрэгч унших микроконтроллер)-т холбосон ToF (гэрлийн нисэлтийн хугацаагаар зай хэмжих мэдрэгч)-ийн заалтаар гүнийг засах боломжтой.
-
-Координатын эх нь камерын оптик төв. $X$ баруун, $Y$ доош, $Z$ урагш чиглэнэ. Хэмжилтийн цэг нь илэрсэн хүрээний төв цацраг дээр, харагдах гадаргуугийн төлөөлөх гүнд оршино. Налуу биет, халхлагдсан ирмэг, сул илрүүлэлтээс шалтгаалж тооцсон өргөн, өндөр нь шугамаар хэмжсэн хэмжээнээс зөрнө. Дэлгэц дээрх хайрцгийн арын ирмэг нь дүрслэлийн зориулалттай. Шалгалтын самбар зөвхөн калибровк хийхэд хэрэгтэй.
+Координатын эх нь камерын оптик төв. $X$ баруун, $Y$ доош, $Z$ урагш чиглэнэ.
+Хэмжилтийн цэг нь bbox төв цацраг дээрх харагдах гадаргуугийн robust гүнд
+оршино. Харагдах хэмжээ нь бодит бүтэн хэмжээ биш; налуу, халхлагдсан,
+толигор, тунгалаг биетэд алдаа ихэснэ. Ганц RGB зургаас абсолют масштабыг
+геометрийн хувьд нэг утгатай тогтоох боломжгүй тул metric model, camera
+profile, scale profile болон uncertainty-г хамт ашиглана; ямар ч нөхцөлд
+"0% алдаа" эсвэл баталгаат сантиметрийн нарийвчлал гэж зарлахгүй.
 
 ## Суулгах ба эхний ажиллуулалт
 
@@ -54,18 +65,67 @@ python -m pip check
 
 `pip check` Ultralytics-ийн OpenCV хамаарлын алдаа харуулбал шинэ desktop venv үүсгэнэ. `ov-m3d-desktop --platform xcb` нь X11/XWayland, `--platform wayland` нь Wayland-ыг сонгоно. GUI болон төхөөрөмжийн туршилтыг [MANUAL_CHECKS.md](MANUAL_CHECKS.md)-ээр дагана.
 
-### Утасны камер
+### Утасны RGB камер (үндсэн оролт)
 
-`Stream URL` талбарт HTTP MJPEG эсвэл RTSP хаяг оруулаад `Connect Stream` дарна. Жишээ хаягуудыг утасны аппын тохиргооноос харна.
+Production горимд утасны нэг RGB камерыг ашиглана. `mode: rgb_only` үед
+ToF/LiDAR/ESP32/гадаад гүний мэдрэгч шаардахгүй; зөвхөн RGB кадр болон
+камерын RGB metadata (intrinsics, resolution, orientation, lens/zoom) орно.
 
-```text
-http://192.168.1.20:8080/video
-rtsp://192.168.1.30:554/live
+1. **Утсан дээр DroidCam (эсвэл ижил MJPEG) асааж**, компьютертэй ижил LAN-д
+   холбоно. Desktop дээр **Эх сурвалж → Stream URL** талбарт
+   `http://<phone-ip>:4747/video` оруулаад **Connect Stream** дарна.
+   Одоогийн LAN нь `192.168.0.129/24`; `192.168.0.224:4747` хариу өгөөгүй,
+   iPhone холбогдоогүй үед энэ зам **UNVERIFIED**.
+2. **iPhone USB-C path:** `scripts/iphone_usb.sh 4747 4747` нь `usbmuxd` +
+   `iproxy`-ээр `http://127.0.0.1:4747/video` руу tunnel хийнэ. Утаснаа
+   **Trust** дарж, DroidCam-ыг асаана. Энэ машин дээр Apple USB төхөөрөмж
+   байхгүй, `iproxy`/`idevice_id` суугаагүй, `usbmuxd` inactive тул
+   **UNVERIFIED**.
+3. **Профайл:** `data/phone_benchmark/manifest.json` болон
+   `config/phone_profile.template.yaml`-ийн дагуу тухайн утасны нэг линз,
+   нэг zoom, нэг resolution, нэг orientation-оор `PhoneCameraProfile` YAML
+   үүсгэнэ (`src/calibration/phone_profile.py`; schema:
+   `data/phone_benchmark/profile_schema.json`). Intrinsics-ийг камерын
+   intrinsic metadata эсвэл **Камерын дотоод үзүүлэлт → Калибровк wizard…**
+   (15–25 кадр, holdout validation, blur/clip/duplicate шалгалт)-аар авна.
+   Lens/zoom/resolution/orientation/mirror/model hash өөрчлөгдвөл профайл
+   хүчингүй болж, хэмжилт `ESTIMATED` + mismatch шалтгаантай болно.
+4. **Live RGB-only pipeline (CLI):**
+
+```bash
+# Wi-Fi MJPEG / USB tunnel live stream (profile-той)
+.venv-desktop/bin/python scripts/phone_rgb_pipeline.py \
+  --source http://<phone-ip>:4747/video \
+  --profile data/phone_benchmark/profiles/<phone_profile>.yaml \
+  --transport wifi_mjpeg --device-id iphone15pro-user --lens rear-wide-1x \
+  --out-dir results/phone_benchmark/live_wifi --device GPU --detector-device GPU
+
+# Утсаар бичиж авсан RGB видео replay (sidecar/profile-той)
+.venv-desktop/bin/python scripts/phone_rgb_pipeline.py \
+  --source /path/to/phone_rgb.mp4 \
+  --profile data/phone_benchmark/profiles/<phone_profile>.yaml \
+  --transport replay --out-dir results/phone_benchmark/replay_phone --device GPU
 ```
 
-Холболт тасрахад сүүлчийн сайн кадр дэлгэцэд үлдэж, апп автоматаар дахин холбогдоно. Дүрс яг ижил байдалтай 2 секундээс удаан давтагдвал хөлдсөн гэж үзнэ. Нэвтрэх мэдээлэл, URL-ийн query, fragment нь хадгалсан хаяг болон экспортын мета өгөгдөлд орохгүй. Баталгаажуулалттай урсгалын мэдээллийг холбогдохдоо дахин оруулна.
+5. **Desktop UI:** `ov-m3d-desktop` дээр **Stream URL → Connect Stream** эсвэл
+   **Видео** сонгож, **Хэмжилт** хэсгийн объектын хүснэгтээс `± uncertainty`,
+   `✓ баталгаажсан / ≈ тооцоолсон / хуучирсан (N кадр) / хүчингүй` төлөвийг
+   харна. Snapshot/CSV/JSON/MP4 export нь тухайн кадрын source, profile,
+   calibration, model hash, status, uncertainty, depth age-г хамт хадгална.
+6. **Бодит physical reference туршилт:** `scripts/phone_reference_capture.py`
+   нь туузаар хэмжсэн `reference_m` (axial Z), reference instrument/resolution/
+   uncertainty, trial/split-ийг бичиж, 30–100 fresh frame-аас median/MAD,
+   coverage, status гаргаж, `scripts/calibrate_scale.py`-д бэлэн CSV үүсгэнэ.
+   Протокол: `data/phone_benchmark/protocol.json` (calibration/validation/
+   final holdout-ийг тусдаа физик session болгон хуваана; holdout-д тааруулахгүй).
+   Утас байхгүй үед бодит reference хэмжилт хийх боломжгүй тул
+   `results/phone_benchmark/per_trial.csv` нь `UNVERIFIED` гэж бүртгэсэн.
 
-FFmpeg сонголт турших бол програмыг эхлүүлэхийн өмнө `OPENCV_FFMPEG_CAPTURE_OPTIONS='fflags;nobuffer|flags;low_delay'` өгч болно. Утсаар холбохдоо Android 12+ дээр v4l2loopback төхөөрөмж бэлдээд `scrcpy --video-source=camera --camera-size=1280x720 --v4l2-sink=/dev/video10 --no-video-playback --no-audio` ажиллуулж, desktop-д камерын индексийг 10 болгоно. [scrcpy camera](https://github.com/Genymobile/scrcpy/blob/master/doc/camera.md) · [V4L2 sink](https://github.com/Genymobile/scrcpy/blob/master/doc/v4l2.md)
+Холболт тасрахад сүүлчийн сайн кадр дэлгэцэд үлдэж, апп автоматаар дахин
+холбогдоно. Дүрс яг ижил байдалтай 2 секундээс удаан давтагдвал хөлдсөн гэж
+үзнэ. Нэвтрэх мэдээлэл, URL-ийн query, fragment нь хадгалсан хаяг болон
+экспортын мета өгөгдөлд орохгүй. Сүлжээний урсгал зөвхөн LAN дотор; cloud,
+telemetry, analytics байхгүй. Камерын зураг зөвшөөрөлгүй хадгалахгүй.
 
 ### Intel GPU
 
@@ -78,7 +138,7 @@ clinfo -l
 ov-m3d-desktop --diagnose
 ```
 
-Анхны тохиргоонд detector CPU дээр, depth GPU дээр ажиллана. GPU ашиглах боломжгүй үед fallback-ийн шалтгаан log-д, ажиллаж буй төхөөрөмж HUD дээр харагдана. Дахин эхлэхэд OpenVINO өмнө хөрвүүлсэн загварын кэшийг ашиглана. [OpenVINO GPU device](https://docs.openvino.ai/2026/openvino-workflow/running-inference/inference-devices-and-modes/gpu-device.html)
+Анхны тохиргоонд detector GPU (f32) ба depth GPU дээр ажиллана. GPU ашиглах боломжгүй үед CPU руу fallback хийж, шалтгаан log/HUD/status bar-д харагдана. ToF/ESP32 fusion болон serial нь `fusion.enabled: false`, `serial.enabled: false` тул production RGB-only горимд ачаалагдахгүй. Дахин эхлэхэд OpenVINO өмнө хөрвүүлсэн загварын кэшийг ашиглана. [OpenVINO GPU device](https://docs.openvino.ai/2026/openvino-workflow/running-inference/inference-devices-and-modes/gpu-device.html)
 
 ### Шалгалт ба багцлалт
 
@@ -102,10 +162,10 @@ ESP32 ToF нэгтгэлийг `src.app`-ийн хуучин OpenCV цонхто
 ## Тооцооллын урсгал
 
 1. Гажилт зассан нэг кадрыг илрүүлэгч ба гүний загварт ижил `FrameJob`-оор зэрэг өгнө. Суурь тохиргоонд detector нь Intel GPU дээр `precision: f32`, гүн нь Intel GPU дээр ажиллана. GPU байхгүй эсвэл NaN/Inf/compile алдаа гарвал CPU руу шилжиж, шалтгааныг HUD/status bar-д харуулна.
-2. Илрүүлэгчийн тогтмол үгсийг дахин кодлох шаардлагагүй. Шинэ үгсийг desktop-д ашиглахын тулд detector-ийг дахин хөрвүүлнэ. Нэмэлт PyTorch backend болон `dynamic_fallback` нь тусдаа экспортын орчинд ажиллана. `onnx` ба `openvino` нь хөрвүүлсэн үгсийг ашиглана. ByteTrack (объектыг кадр дамнуулан дугаарлах арга) хүрээ ба дугаарыг буцаана.
+2. Production нь RGB-only: depth нь зөвхөн RGB monocular metric model-оос; ToF/LiDAR/ESP32 ашиглахгүй. Илрүүлэгчийн тогтмол үгсийг дахин кодлох шаардлагагүй. Шинэ үгсийг desktop-д ашиглахын тулд detector-ийг дахин хөрвүүлнэ. Нэмэлт PyTorch backend болон `dynamic_fallback` нь тусдаа экспортын орчинд ажиллана. `onnx` ба `openvino` нь хөрвүүлсэн үгсийг ашиглана. ByteTrack (объектыг кадр дамнуулан дугаарлах арга) хүрээ ба дугаарыг буцаана.
 3. `depth_every_n_frames: 4` үед гүнийг дөрвөн кадр тутамд шинэчилнэ; «Нарийвчлалтай хэмжих» профайлд 1 болно. Гүний утгыг хүрээний төвийн өргөн, өндрийн 38 хувиас 30-р хувийн эрэмбээр сонгоно. Параметрийг 50 болговол медиан хэрэглэнэ.
 4. Detector болон depth-ийн үр дүнг **ижил frame index**-ээр хослоно; detector-ийн үр дүнг 32 кадрын хязгаарлагдмал cache-д хадгалж, depth удаан ирсэн ч тэр кадрын хослолыг олно. Хослол хоцорсон бол `STALE` ба `depth_age_frames`-ээр тэмдэглэнэ. Frame discontinuity, seek, source/prompt/model change үед cache, tracker, smoother цэвэрлэгдэнэ.
-5. Мэдрэгчийн шинэ багцыг тухайн кадртай тулгана. Нэг бүсээр масштаб, 64 бүсээр Huber-robust масштаб ба шилжилтийг олно. Бүсийн `status == 0` хүчинтэй, бусад нь хүчингүй; хангалттай хүчинтэй бүс байхгүй, seq давхардсан/хуучин, эсвэл зай мужнаас гарсан багц татгалзана. Параллакс (хоёр линзний байрлалын зөрүү) болон хавтангийн эргэлтийг тооцно. Коэффициент `max_age_s` (default 2 с)-ээс хуучирвал хэрэглэхгүй.
+5. **Legacy (production-д унтраалттай):** ESP32 ToF fusion нь зөвхөн `fusion.enabled: true` үед л ачаалагддаг; үндсэн RGB-only горимд огт ачаалагдахгүй. RGB-only depth correction дараалал: raw → focal/model correction → validated scale profile (a·z+b) → usable-range/extrapolation шалгалт → valid mask → geometry → smoothing.
 6. 3D (гурван хэмжээст) координат болон харагдах хэмжээг олж, дугаар бүрд EMA (экспоненциал жинтэй дундаж) эсвэл Kalman Filter (төлөвийн эргэлзээг тооцох шүүлтүүр) хэрэглэнэ. Агшинд хадгалсан зайг шүүсэн координатаас тооцдог. [Урсгалын зураг ба багцын бүтэц](docs/03_system_architecture.md) · [Математик үндэслэл](docs/02_methodology_math.md)
 
 ## Хэмжилтийн чанар ба uncertainty
@@ -162,7 +222,12 @@ CLI-ээр бодит кадр цуглуулах (камер эсвэл вид�
 
 Хуучин «Мэдэгдэж буй зайгаар калибрлах…» нэг цэгийн горим хэвээр байгаа боловч `validated: false` тул `ESTIMATED` гэж тэмдэглэгдэнэ. Нэг цэгийн scale-ыг зөвхөн хурдан шалгалтад ашиглана.
 
-## ESP32 холбох ба бэхлэх
+## Legacy ESP32 ToF (production-д шаардахгүй, default унтраалттай)
+
+> Энэ хэсэг нь зөвхөн хуучин ESP32 ToF туршилтын legacy замд зориулагдсан.
+> Үндсэн утасны RGB-only хэмжилтэд ESP32, ToF, LiDAR огт шаардахгүй;
+> `fusion.enabled: false`, `serial.enabled: false` нь default. Legacy зам
+> `src.app`-ийн хуучин OpenCV цонхтой горимд л `fusion.enabled: true` үед ажиллана.
 
 3.3 В тэжээл, 3.3 В логик дэмждэг бэлэн мэдрэгчийн хавтан сонгоно. I2C (хоёр утаст өгөгдөл дамжуулах шугам)-д нэг мэдрэгч холбоно. Тэжээлийг салгасан үед утсаа холбоно.
 
@@ -248,7 +313,7 @@ QT_QPA_PLATFORM=offscreen .venv-desktop/bin/ov-m3d-desktop --self-test
 
 | Шалгалт | Үр дүн |
 |---|---|
-| Python тест | **184 passed** (`QT_QPA_PLATFORM=offscreen`, шинэ benchmark/quality тесттэй) |
+| Python тест | **196 passed** (`QT_QPA_PLATFORM=offscreen`, phone RGB-only/profile/pipeline/benchmark тесттэй) |
 | Ruff | clean |
 | Swift `OVM3DCore` XCTest (Linux Swift 6.1.2) | **94 passed**, 0 failure |
 | `ov-m3d-desktop --self-test` | ViewTransform, MainWindow, Detector (CPU), Depth OK |
@@ -453,6 +518,116 @@ python -m experiments.evaluate_results
 
 `data/measurements.csv` ба `data/benchmark.csv` хүснэгтэд бодит хэмжилт нэмэгдэнэ. Зайг метрээр, өргөн өндрийг сантиметрээр үнэлнэ. MAE (дундаж үнэмлэхүй алдаа), RMSE (дундаж квадрат алдааны язгуур), MAPE (хувиар илэрхийлсэн дундаж үнэмлэхүй алдаа) ба хурдны график `results/` дотор гарна. [Туршилтын журам](docs/04_experiment_protocol.md) · [Тайлангийн маягт](docs/experiment_report.md)
 
+## Утасны RGB-only pipeline ба benchmark (2026-12-17)
+
+### Гар утасны холболтын бодит төлөв (UNVERIFIED)
+
+- `lsusb`-д Apple төхөөрөмж байхгүй, `usbmuxd` inactive, `iproxy`/`idevice_id`
+  суугаагүй → iPhone USB-C tunnel **UNVERIFIED**.
+- Одоогийн LAN `192.168.0.129/24`; DroidCam-ын өмнөх `192.168.0.224:4747`
+  хариу өгөөгүй → Wi-Fi MJPEG live **UNVERIFIED**.
+- `/dev/video0` HP True Vision HD Camera байгаа боловч линз хаалттай
+  (mean ~1.7) тул объектын бодит туршилтад ашиглаагүй.
+- Иймд **бодит утаснаас live frame, бодит physical reference хэмжилт,
+  30 минутын run, thermal/device тест хийгдээгүй**. Доорх үр дүн нь
+  утсаар бичиж авсан видео биш, харин RGB-only pipeline-ийг батлах
+  **offline replay fixture** юм.
+
+### RGB-only баталгаа
+
+- `config/default_config.yaml`: `mode: rgb_only`, `fusion.enabled: false`,
+  `serial.enabled: false`. Desktop production нь `src/ui`, `src/models`,
+  `src/media`, `src/geometry`, `src/calibration` дотор ESP32/ToF/LiDAR/
+  sceneDepth/AVDepthData-г огт импортлохгүй; legacy `src.app` ToF нь зөвхөн
+  `fusion.enabled: true` үед л lazy ачаалагдана.
+- iOS app (`OVM3DApp/Sources`): `MeasurementPipeline` нь ARKit-ийг зөвхөн
+  RGB camera image + intrinsics-д ашиглаж, `depthSource = .monocular`,
+  `CoreMLDepthProvider`-ийг л ачаална; `sceneDepth`, `smoothedSceneDepth`,
+  `LiDARDepthProvider`, `confidenceMap`, `.lidar` код байхгүй. AVFoundation
+  intrinsic matrix delivery-ийн албан ёсны `isCameraIntrinsicMatrixDeliverySupported/Enabled`
+  helper (`RGBIntrinsicDelivery.swift`) нэмсэн; **VERIFY-ON-MAC** (Linux дээр
+  iOS app compile хийх боломжгүй).
+- `tests/test_phone_rgb_only.py` нь эдгээр source/config/contract-ыг шалгаж,
+  default `src.app` ToF/SerialReader ачаалахгүйг батална.
+- Ганц RGB камераас абсолют масштабыг геометрийн хувьд нэг утгатай тогтоох
+  боломжгүй тул metric monocular model + validated phone/scale profile +
+  uncertainty шаардана. Утсаны profile нь device_id, lens, zoom, resolution,
+  orientation, mirror, transport, intrinsics, calibration_id, model hash,
+  usable range-тай; аль нэг нь таарахгүй бол `ESTIMATED` + mismatch шалтгаан.
+
+### Phone replay pipeline үр дүн (offline fixture, phone биш)
+
+`data/phone_benchmark/video/replay_tum_desk2_127f_10fps.mp4` (TUM desk2 RGB,
+CC BY 4.0, 127 frame, 640×480@10fps) + `replay_tum_desk2.yaml` fixture profile
+(`calibrated: false`, `replay_fixture: true`) + TUM final scale profile-оор
+`scripts/phone_rgb_pipeline.py` ажиллуулсан:
+
+| Үзүүлэлт | Үр дүн |
+|---|---|
+| Frame / алдаа | 127 / 0 |
+| Profile compatibility | `true` (replay fixture, calibrated биш → бүх хэмжилт `ESTIMATED`) |
+| Detector p50 / p95 | 77.8 / 94.6 ms (GPU, 640 IR) |
+| Depth p50 / p95 | 142.0 / 179.9 ms (GPU, 392×518) |
+| E2E/frame p50 / p95 | 229.0 / 281.2 ms |
+| Processed FPS | 4.01 FPS (127 frame, 31.7 s; host load average ~8.0–8.5; GPU/GPU; replay) |
+| Detection | `laptop`: 34, `cup`: 1 (35 measurement, бүгд `ESTIMATED`) |
+| `reference_depth_used_in_runtime` | `false` |
+| `external_depth_sensor_used` | `false` |
+| `phone_recorded` / `live_phone_verified` | `false` / `false` |
+
+Uncertainty calibration (TUM desk2 replay, 127 frame, 1,829,439 sampled pixel;
+offline evaluator-ийн reference depth-тэй харьцуулсан):
+
+| Интервал | Nominal | Empirical coverage |
+|---|---:|---:|
+| Production ±1σ (`sqrt((relative·z)² + validation RMSE²)`) | 68.3% | **78.8%** |
+| Production ±2σ | 95.4% | **94.1%** |
+| Global validation RMSE ±1σ / ±2σ | 68.3% / 95.4% | 73.5% / 91.0% |
+| Relative σ ±1σ / ±2σ | 68.3% / 95.4% | 42.6% / 72.4% |
+
+Хамгийн сүүлийн баримт: `results/phone_benchmark/pixel_error_stats.json`.
+Production measurement uncertainty нь validation RMSE-г абсолют загварын
+алдаа болгон relative + sampling алдаатай квадрат нийлбэрээр нэгтгэсэн тул
+өмнөх relative-only интервалаас илүү бодит coverage өгч байна; гэхдээ энэ
+нь TUM desk2 replay дээрх offline хэмжилт бөгөөд утасны физик нарийвчлал
+биш.
+
+### Гар утсаар хийх шаардлагатай дараагийн алхмууд (physical, UNVERIFIED)
+
+1. iPhone 15 Pro Max-ыг USB-C-ээр холбож Trust хийх эсвэл DroidCam-ыг LAN-д
+   асааж, `scripts/iphone_usb.sh 4747 4747` эсвэл
+   `http://<phone-ip>:4747/video`-г холбоно.
+2. Утасны нэг линз (жишээ нь rear wide 1x), zoom, resolution, orientation-ыг
+   тогтоож, intrinsics-ийг утасны intrinsic metadata эсвэл calibration
+   wizard-аар авч `PhoneCameraProfile` YAML үүсгэнэ (schema:
+   `data/phone_benchmark/profile_schema.json`; template:
+   `config/phone_profile.template.yaml`).
+3. `scripts/phone_reference_capture.py`-аар 0.3–3.0 м (боломжтой бол 5 м хүртэл)
+   зай бүрд 30–100 fresh frame цуглуулж, calibration/validation session-уудыг
+   тусдаа, final holdout-ыг өөр өдөр/гэрэлтүүлэг/өрөөнд авна. Reference
+   зайг туузаар хэмжиж, reference instrument/resolution/uncertainty-г бичнэ.
+4. `scripts/calibrate_scale.py`-аар phone profile-той холбоотой scale
+   профайл фит хийж, `scripts/phone_rgb_pipeline.py`-аар live stream болон
+   replay дээр `results/phone_benchmark/`-ийн required файлуудыг үүсгэнэ.
+5. Бодит утасны бичлэгээр `results/demo/phone_rgb_only_demo.mp4`-г дахин
+   үүсгэнэ; одоогийн demo нь TUM RGB replay fixture бөгөөд title/footer болон
+   `pipeline_summary.json`-д `replay_fixture: true`, `phone_recorded: false`
+   гэж тодорхой тэмдэглэгдсэн.
+
+### Phone benchmark файлууд
+
+- `data/phone_benchmark/manifest.json`, `protocol.json`, `profile_schema.json`,
+  `profiles/replay_tum_desk2.yaml`, `video/replay_tum_desk2_127f_10fps.mp4`.
+- `results/phone_benchmark/{baseline_metrics,final_metrics}.json`,
+  `per_frame.csv`, `per_trial.csv` (physical holdout = `UNVERIFIED`),
+  `per_object.csv`, `environment.json`, `pixel_error_stats.json`,
+  `replay/{per_frame,per_object}.csv`, `replay/pipeline_summary.json`,
+  `error_vs_distance.png`, `error_distribution.png`,
+  `uncertainty_calibration.png`, `latency_fps.png`, `temporal_stability.png`.
+- `results/demo/phone_rgb_only_demo.mp4` (1280×536, 10 fps, 127 frame,
+  12.7 s, OpenCV-оор 127/127 decode), `phone_rgb_only_screenshot.png`,
+  `phone_rgb_only_preview.gif` (1.7 MB).
+
 ## Төслийн бүтэц
 
 | Зам | Агуулга |
@@ -464,6 +639,9 @@ python -m experiments.evaluate_results
 | `src/ui/` | PySide6 desktop, calibration wizard, scale dialog, worker, mapping |
 | `scripts/calibrate_scale.py`, `scripts/capture_scale_samples.py` | Олон зайн scale CSV/профайл ба fresh кадр цуглуулалт |
 | `scripts/check_model_parity.py` | CPU/GPU model IO, parity, latency |
+| `src/calibration/phone_profile.py`, `config/phone_profile.template.yaml` | Утасны RGB profile schema/binding |
+| `scripts/phone_rgb_pipeline.py`, `phone_reference_capture.py`, `phone_benchmark.py` | RGB-only phone live/replay, physical reference capture, benchmark artifacts |
+| `data/phone_benchmark/`, `results/phone_benchmark/` | Phone manifest/protocol/profile schema, replay fixture, metrics/plots |
 | `src/models/` | Хөрвүүлэлт, загварын гүйцэтгэгч, илрүүлэлт, гүн |
 | `src/sensor/`, `src/viz/` | Цуваа порт, нэгтгэл, дэлгэц |
 | `firmware/`, `hardware/` | Хавтангийн програм ба хэвлэх бэхэлгээ |

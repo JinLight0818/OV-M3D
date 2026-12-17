@@ -1,11 +1,21 @@
 # OV-M3D iPhone
 
-**Камер ба гүнээс объектын орон зайн хэмжилт хийдэг, бүрэн offline iPhone апп.**
+**Нэг RGB камер ба monocular гүнээс объектын орон зайн хэмжилт хийдэг, бүрэн offline iPhone апп.**
 
-Энэ хавтас нь OV-M3D төслийн iPhone хувилбар юм. Камер → объект таних →
-метрийн гүн → объектын XYZ, зай, харагдах өргөн/өндөр, хоёр объектын хоорондын
-3D зай, мөн чөлөөт A→B шугаман хэмжилт хийнэ. Бүх боловсруулалт төхөөрөмж дээр
-явагдана. Сүлжээ, аккаунт, телеметр, аналитик ашиглахгүй.
+> **Production RGB-only:** inference нь зөвхөн RGB камер болон түүний intrinsic
+> metadata-г ашиглана. ARKit-ийг RGB `capturedImage` + `camera.intrinsics`-д л
+> ашиглаж, ARKit `sceneDepth`, `smoothedSceneDepth`, `AVDepthData`, LiDAR,
+> `confidenceMap`, ToF/ESP32/Kinect зэрэг гүний мэдрэгчийг production
+> pipeline-д огт ашиглахгүй. Бодит физик утас/зайны reference туршилт болон
+> iOS native device тест нь **UNVERIFIED**; desktop телефон RGB-only
+> pipeline/benchmark-ийн дэлгэрэнгүйг
+> [README-desktop.md-ийн утасны RGB-only хэсэг](README-desktop.md#утасны-rgb-only-pipeline-ба-benchmark-2026-12-17)-ээс үзнэ үү.
+
+Энэ хавтас нь OV-M3D төслийн iPhone хувилбар юм. RGB камер → объект таних →
+метрийн monocular гүн → объектын XYZ, зай, харагдах өргөн/өндөр, хоёр
+объектын хоорондын 3D зай, мөн чөлөөт A→B шугаман хэмжилт хийнэ. Бүх
+боловсруулалт төхөөрөмж дээр явагдана. Сүлжээ, аккаунт, телеметр, аналитик
+ашиглахгүй.
 
 > Python desktop хувилбарын тайлбар, калибровкын wizard, олон цэгийн scale
 > профайл, хэмжилтийн чанар/uncertainty болон 2026-12-17-ны бодит тест/хурдны
@@ -78,17 +88,23 @@ Ultralytics хувилбараас хамаарч:
 байж болно. `OVM3DCore` дэх `YOLODecoder` хоёуланг дэмжинэ; NMS нь
 class-aware. Гаралтын layout-ыг Mac дээр `MANUAL_CHECKS.md`-ийн дагуу шалгана.
 
-### Гүн
+### Гүн (RGB-only monocular)
 
-- **LiDAR зам (үндсэн):** `ARWorldTrackingConfiguration` дээр `.sceneDepth`.
-  `ARFrame.sceneDepth.depthMap` нь метрээр Float32; `confidenceMap`-ийн medium-ээс
-  доогуур пикселийг хаяна. AI гүн, масштабын калибровк шаардлагагүй.
-  `supportsFrameSemantics(.sceneDepth)`-ээр runtime-д шалгана.
-- **Монокуляр зам:** `Depth-Anything-V2-Metric-Indoor-Small-hf`-ийг Core ML болгож
-  ашиглана. Гаралт нь метр; гэхдээ байгалийн гүн загварын масштаб найдваргүй
-  тул апп "Масштаб тохируулаагүй" гэж анхааруулж, туузаар хэмжсэн зайгаар
-  per-device коэффициент тохируулна. Калибровкгүй үед хэмжилтийн тоог
-  бодит гэж үзэхгүй.
+- **Production зам:** зөвхөн `Depth-Anything-V2-Metric-Indoor-Small-hf`-ийг
+  Core ML болгон ашиглана. `MeasurementPipeline` нь ARKit-ийг RGB
+  `capturedImage` болон `camera.intrinsics`-д л ашиглаж, гүнийг
+  `CoreMLDepthProvider`-оос л авна (`depthSource = .monocular`). LiDAR,
+  `.sceneDepth`, `smoothedSceneDepth`, `AVDepthData`, `confidenceMap`,
+  `LiDARDepthProvider` production кодоос хасагдсан.
+- Гаралт нь метр; гэхдээ нэг RGB камераас абсолют масштабыг геометрийн хувьд
+  нэг утгатай тогтоох боломжгүй тул апп "Масштаб тохируулаагүй" гэж
+  анхааруулж, туузаар хэмжсэн зайгаар per-device коэффициент тохируулна.
+  Калибровкгүй үед хэмжилтийн тоог бодит гэж үзэхгүй.
+- Desktop дээр нэмэлтээр `PhoneCameraProfile` (device_id, lens, zoom,
+  resolution, orientation, mirror, transport, intrinsics, calibration_id,
+  model hash, usable range) болон олон цэгийн scale профайл (affine) +
+  validation + uncertainty ашиглана; аль нэг metadata таарахгүй бол
+  `ESTIMATED` + шалтгаан гарна.
 
 Apple-ийн нийтэлсэн `DepthAnythingV2SmallF16` нь **харьцангуй** гүн гаргадаг
 тул метрийн XYZ-д шууд ашиглахгүй. Тиймээс метрийн indoor Small хувилбарыг
@@ -105,7 +121,7 @@ CC-BY-NC-4.0. Гэхдээ HF дээрх metric small картад license та�
   ΔX/ΔY/ΔZ-ийн хамт гарна. "Буцаах", "Арилгах" ажиллана.
 - **Хоёулаа:** объект ба шугаманыг зэрэг үзүүлнэ.
 - **Гүн:** гүний colormap overlay-г асаах/унтраана.
-- **Зай:** калибровк эсвэл LiDAR-ийн нэг цэгийн шалгалт.
+- **Зай:** калибровк/профайл эсвэл туузаар хэмжсэн reference цэг.
 - **Ангилал:** зөвхөн экспортлосон ангиллуудаас сонгоно.
 - **Агшин:** PNG + JSON + CSV-г Documents/OVM3D дотор хадгалаад share sheet
   нээлттэй болгоно.
@@ -119,8 +135,9 @@ CC-BY-NC-4.0. Гэхдээ HF дээрх metric small картад license та�
 4. "Дараагийн цэг" → дахин цэг сонгоно; "Дуусгах" → хадгална.
 
 Коэффициент нь төхөөрөмжийн model identifier болон камерын native нягтралаар
-`UserDefaults`-д хадгалагдана. LiDAR дээр зөвхөн шалгалт хийнэ; коэффициент
-хадгалахгүй.
+`UserDefaults`-д хадгалагдана. Desktop дээр олон зайн affine scale profile,
+тусдаа validation/holdout болон phone/scale profile-ийн binding-ийг
+`README-desktop.md`-ийн дагуу удирдана.
 
 ## Файлын бүтэц
 
@@ -133,6 +150,9 @@ OVM3DApp/Resources/Models/        git-д орохгүй .mlmodelc загвару
 project.yml                       XcodeGen-ээр .xcodeproj үүсгэнэ
 scripts/export_coreml.py          YOLO-World + метрийн гүн export
 scripts/fetch_models.sh           Mac дээр загвар бэлтгэх, compile хийх
+scripts/phone_rgb_pipeline.py     Утасны RGB-only live/replay pipeline (desktop)
+scripts/phone_reference_capture.py Физик reference trial цуглуулга (30–100 frame)
+data/phone_benchmark/             Phone manifest/protocol/profile schema/replay fixture
 MANUAL_CHECKS.md                  Mac/device шалгалтын жагсаалт
 THIRD_PARTY_NOTICES.md            Загвар/фреймворкийн лицензийн тэмдэглэл
 .agent/PLANS.md                   ExecPlan
@@ -167,9 +187,9 @@ xcodebuild -project OVM3D.xcodeproj -scheme OVM3D \
 
 - Pinhole: `X=(u-cx)·Z/fx`, `Y=(v-cy)·Z/fy`, `Z=depth`.
 - Зай: `sqrt(X²+Y²+Z²)` (radial, шулуун шугам).
-- Intrinsics: ARKit-ийн full-resolution `camera.intrinsics`-ийг гүний зурагны
-  нягтралд `fx,cx` ба `fy,cy`-г тэнхлэг тус бүрээр нь масштаблана; нэг тэнхлэгийг
-  л сунгахгүй.
+- Intrinsics: ARKit-ийн RGB `camera.intrinsics` (болон AVFoundation intrinsic
+  delivery helper)-ийг RGB кадрын/гүний зурагны нягтралд `fx,cx` ба `fy,cy`-г
+  тэнхлэг тус бүрээр нь масштаблана; нэг тэнхлэгийг л сунгахгүй.
 - Объектын гүн: bbox-ийн төвийн 38% талбай, хүчинтэй (finite, >0,
   0.05…20 м) утгуудын 30-р percentile. Хүчинтэй харьцаа <0.5 бол хаяна.
 - Харагдах өргөн/өндөр: bbox-ийн ирмэгүүдийг объектын гүнд back-project хийж
@@ -190,8 +210,10 @@ xcodebuild -project OVM3D.xcodeproj -scheme OVM3D \
 
 - Хэмжилт нь камер руу харсан **харагдах** гадаргуу дээр суурилна. Битүү,
   халхлагдсан, маш налуу, тунгалаг, толигор биет дээр алдаа ихэснэ.
-- LiDAR нь 0.05–20 м мужид; нарны гэрэл, хар гадаргуу, нимгэн биетэд
-  найдваргүй.
+- Production нь RGB-only тул гүний мэдрэгчийн (LiDAR/sceneDepth/AVDepthData/
+  ToF) хэмжилтийг ашиглахгүй. Monocular гүн нь тунгалаг/толигор, маш налуу,
+  бага гэрэлтэй, давтагдах хэв маягтай гадаргуу дээр алдаатай; физик
+  reference-ээр баталгаажуулах хүртэл нарийвчлал **UNVERIFIED**.
 - Монокуляр гүн нь өрөөний метрийн indoor model; гадаа, маш ойр, маш хол,
   бага гэрэлд алдаатай. iOS app-ийн калибровк одоогоор нэг скаляр
   коэффициент; desktop дээр олон зайн scale/affine профайл, тусдаа holdout
@@ -219,8 +241,9 @@ xcodebuild -project OVM3D.xcodeproj -scheme OVM3D \
 - **Камерын зөвшөөрөл** — Settings → OV-M3D → Camera.
 - **Overlay байрлал зөрөх** — `MANUAL_CHECKS.md`-ийн orientation/letterbox
   шалгалтыг хийнэ; Core ML output layout-ыг өөрчилсөн бол дахин экспортлоно.
-- **LiDAR ажиллахгүй** — зөвхөн LiDAR бүхий iPhone/iPad Pro дэмжинэ; бусад
-  төхөөрөмж автоматикаар монокуляр зам руу шилжинэ.
+- **LiDAR/sceneDepth сонголт харагдахгүй** — зөв: production нь RGB-only
+  монокуляр зам. Хуучин хувилбар дээр LiDAR сонголт харагдвал шинэ build-ийг
+  дахин суулгана.
 - **Free account expired** — Xcode-оор дахин build хийж, provisioning-ыг
   шинэчилнэ.
 
