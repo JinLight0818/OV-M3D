@@ -140,3 +140,84 @@ final class GeometryTests: XCTestCase {
         assertClose(roundTrip.y2, 200)
     }
 }
+
+final class SharedMetricFixtureTests: XCTestCase {
+    private func loadFixture() throws -> [String: Any] {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("tests/fixtures/metric_fixtures.json")
+        let data = try Data(contentsOf: url)
+        return try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any]
+        )
+    }
+
+    func testSharedFixtureBackProjectionPlanarSizeAndPairs() throws {
+        let fixture = try loadFixture()
+        let kData = try XCTUnwrap(fixture["intrinsics"] as? [String: Double])
+        let k = try makeIntrinsics(
+            fx: kData["fx"] ?? 0, fy: kData["fy"] ?? 0,
+            cx: kData["cx"] ?? 0, cy: kData["cy"] ?? 0
+        )
+        let bp = try XCTUnwrap(fixture["back_projection"] as? [String: Double])
+        let point = try XCTUnwrap(
+            BackProjection.point(
+                u: bp["u"] ?? 0, v: bp["v"] ?? 0,
+                depth: bp["z"] ?? 0, intrinsics: k
+            )
+        )
+        assertClose(point.x, bp["x"] ?? 0, accuracy: 1e-12)
+        assertClose(point.y, bp["y"] ?? 0, accuracy: 1e-12)
+        assertClose(point.z, bp["z_out"] ?? 0, accuracy: 1e-12)
+        assertClose(point.magnitude, bp["radial"] ?? 0, accuracy: 1e-12)
+
+        let planar = try XCTUnwrap(fixture["planar_size"] as? [String: Double])
+        let z = planar["z"] ?? 0
+        let depth = try makeDepth(width: 640, height: 480, value: Float(z))
+        let box = BoundingBox(
+            x1: (bp["u"] ?? 0) - (planar["du_px"] ?? 0) / 2,
+            y1: (bp["v"] ?? 0) - (planar["dv_px"] ?? 0) / 2,
+            x2: (bp["u"] ?? 0) + (planar["du_px"] ?? 0) / 2,
+            y2: (bp["v"] ?? 0) + (planar["dv_px"] ?? 0) / 2
+        )
+        let geometry = try XCTUnwrap(
+            ObjectMeasurer.measure(in: depth, box: box, intrinsics: k)
+        )
+        assertClose(geometry.widthCM / 100, planar["width_m"] ?? 0, accuracy: 1e-9)
+        assertClose(geometry.heightCM / 100, planar["height_m"] ?? 0, accuracy: 1e-9)
+
+        for key in ["pair_same_depth", "pair_different_depth"] {
+            let caseData = try XCTUnwrap(fixture[key] as? [String: Any])
+            let a = try XCTUnwrap(caseData["a"] as? [Double])
+            let b = try XCTUnwrap(caseData["b"] as? [Double])
+            let za = try XCTUnwrap(caseData["z_a"] as? Double)
+            let zb = try XCTUnwrap(caseData["z_b"] as? Double)
+            var values = [Float](repeating: .nan, count: 480 * 640)
+            for (point, zValue) in [(a, za), (b, zb)] {
+                let u = Int(point[0])
+                let v = Int(point[1])
+                for dy in -3...3 {
+                    for dx in -3...3 {
+                        values[(v + dy) * 640 + (u + dx)] = Float(zValue)
+                    }
+                }
+            }
+            let pairDepth = try makeDepth(width: 640, height: 480, values: values)
+            let ruler = try XCTUnwrap(
+                RulerMath.measure(
+                    depth: pairDepth,
+                    a: PixelPoint(x: a[0], y: a[1]),
+                    b: PixelPoint(x: b[0], y: b[1]),
+                    intrinsics: k
+                )
+            )
+            assertClose(ruler.pair.distanceM, caseData["distance_m"] as? Double ?? 0, accuracy: 1e-9)
+            let delta = try XCTUnwrap(caseData["delta"] as? [Double])
+            assertClose(ruler.pair.deltaX, delta[0], accuracy: 1e-9)
+            assertClose(ruler.pair.deltaY, delta[1], accuracy: 1e-9)
+            assertClose(ruler.pair.deltaZ, delta[2], accuracy: 1e-9)
+        }
+    }
+}

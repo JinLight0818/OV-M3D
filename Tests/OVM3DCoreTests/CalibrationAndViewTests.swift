@@ -138,3 +138,53 @@ final class ViewTransformTests: XCTestCase {
         XCTAssertEqual(bytes[7], 0)
     }
 }
+
+final class MultiPointCalibrationTests: XCTestCase {
+    private func sample(_ raw: Double, scale: Double = 1.2, shift: Double = 0.05) -> CalibrationSample {
+        CalibrationSample(predictedDepthM: raw, trueDistanceM: scale * raw + shift)
+    }
+
+    func testAffineRecoversKnownLine() throws {
+        let fit = try XCTUnwrap(
+            MultiPointScaleCalibration.affine(
+                from: [0.5, 0.8, 1.2, 1.7, 2.2].map { sample($0) }
+            )
+        )
+        assertClose(fit.a, 1.2, accuracy: 1e-9)
+        assertClose(fit.b, 0.05, accuracy: 1e-9)
+    }
+
+    func testCalibrationChoosesAffineOnlyWhenValidationImproves() throws {
+        let train = [0.5, 0.8, 1.2, 1.7, 2.2].map { sample($0) }
+        let validation = [0.6, 1.0, 1.5].map { sample($0) }
+        let affine = try XCTUnwrap(
+            MultiPointScaleCalibration.calibrate(train: train, validation: validation)
+        )
+        XCTAssertEqual(affine.model, "affine")
+        XCTAssertLessThan(affine.validation.rmseM, 1e-9)
+        XCTAssertEqual(affine.validation.count, 3)
+
+        let pure = [0.5, 1.0, 1.5, 2.0].map {
+            CalibrationSample(predictedDepthM: $0, trueDistanceM: 1.2 * $0)
+        }
+        let pureValidation = [0.8, 1.2, 1.8].map {
+            CalibrationSample(predictedDepthM: $0, trueDistanceM: 1.2 * $0)
+        }
+        let scale = try XCTUnwrap(
+            MultiPointScaleCalibration.calibrate(train: pure, validation: pureValidation)
+        )
+        XCTAssertEqual(scale.model, "scale")
+        assertClose(scale.fit.a, 1.2, accuracy: 1e-9)
+        XCTAssertEqual(scale.fit.b, 0)
+    }
+
+    func testCalibrationRejectsInsufficientValidation() {
+        let train = [0.5, 0.8, 1.2].map { sample($0) }
+        XCTAssertNil(
+            MultiPointScaleCalibration.calibrate(
+                train: train,
+                validation: [sample(1.0), sample(1.5)]
+            )
+        )
+    }
+}
