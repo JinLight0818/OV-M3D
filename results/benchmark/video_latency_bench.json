@@ -1,0 +1,165 @@
+{
+  "created_at_utc": "2026-12-17T11:53:17.428932+00:00",
+  "source": "data/benchmark/video/tum_freiburg1_desk2_rgb_30fps.mp4 (640 frames 640x480@30fps from TUM freiburg1_desk2 RGB)",
+  "protocol": "scripts/bench_pipeline.py --frames 50 --warmup 3, 3 repeats, real OpenVINO models, detector/depth concurrent phase separate from sequential rows",
+  "config": "config/default_config.yaml, detector f32 GPU or CPU, depth GPU, downscale 1.0",
+  "condition": "Other background CPU load present during runs; load average recorded per run (approx 6.1-7.7)",
+  "groups": {
+    "GPU+GPU+int1": {
+      "runs": [
+        {
+          "detector": "GPU",
+          "depth": "GPU",
+          "interval": 1,
+          "run": 1,
+          "load_avg": 6.76,
+          "detector_mean_ms": 65.97,
+          "detector_p95_ms": 78.66,
+          "detector_fps": 15.16,
+          "depth_mean_ms": 120.71,
+          "depth_p95_ms": 142.05,
+          "depth_fps": 8.28,
+          "combined_fps": 6.19
+        },
+        {
+          "detector": "GPU",
+          "depth": "GPU",
+          "interval": 1,
+          "run": 2,
+          "load_avg": 6.15,
+          "detector_mean_ms": 64.03,
+          "detector_p95_ms": 73.15,
+          "detector_fps": 15.62,
+          "depth_mean_ms": 116.52,
+          "depth_p95_ms": 133.53,
+          "depth_fps": 8.58,
+          "combined_fps": 6.08
+        },
+        {
+          "detector": "GPU",
+          "depth": "GPU",
+          "interval": 1,
+          "run": 3,
+          "load_avg": 6.49,
+          "detector_mean_ms": 69.72,
+          "detector_p95_ms": 74.67,
+          "detector_fps": 14.34,
+          "depth_mean_ms": 127.32,
+          "depth_p95_ms": 133.89,
+          "depth_fps": 7.85,
+          "combined_fps": 5.5
+        }
+      ],
+      "median_detector_mean_ms": 65.97,
+      "median_detector_p95_ms": 74.67,
+      "median_depth_mean_ms": 120.71,
+      "median_depth_p95_ms": 133.89,
+      "median_combined_fps": 6.08,
+      "median_combined_fps_from_rows": 6.08
+    },
+    "GPU+GPU+int2": {
+      "runs": [
+        {
+          "detector": "GPU",
+          "depth": "GPU",
+          "interval": 2,
+          "run": 1,
+          "load_avg": 6.79,
+          "detector_mean_ms": 56.17,
+          "detector_p95_ms": 74.52,
+          "detector_fps": 17.8,
+          "depth_mean_ms": 115.77,
+          "depth_p95_ms": 133.8,
+          "depth_fps": 8.64,
+          "combined_fps": 6.13
+        },
+        {
+          "detector": "GPU",
+          "depth": "GPU",
+          "interval": 2,
+          "run": 2,
+          "load_avg": 6.47,
+          "detector_mean_ms": 57.48,
+          "detector_p95_ms": 80.17,
+          "detector_fps": 17.4,
+          "depth_mean_ms": 121.05,
+          "depth_p95_ms": 149.62,
+          "depth_fps": 8.26,
+          "combined_fps": 5.96
+        },
+        {
+          "detector": "GPU",
+          "depth": "GPU",
+          "interval": 2,
+          "run": 3,
+          "load_avg": 6.33,
+          "detector_mean_ms": 61.77,
+          "detector_p95_ms": 81.27,
+          "detector_fps": 16.19,
+          "depth_mean_ms": 128.97,
+          "depth_p95_ms": 140.9,
+          "depth_fps": 7.75,
+          "combined_fps": 6.19
+        }
+      ],
+      "median_detector_mean_ms": 57.48,
+      "median_detector_p95_ms": 80.17,
+      "median_depth_mean_ms": 121.05,
+      "median_depth_p95_ms": 140.9,
+      "median_combined_fps": 6.13,
+      "median_combined_fps_from_rows": 6.13
+    },
+    "CPU+GPU+int1": {
+      "runs": [
+        {
+          "detector": "CPU",
+          "depth": "GPU",
+          "interval": 1,
+          "run": 1,
+          "load_avg": 6.24,
+          "detector_mean_ms": 305.47,
+          "detector_p95_ms": 382.03,
+          "detector_fps": 3.27,
+          "depth_mean_ms": 114.89,
+          "depth_p95_ms": 132.61,
+          "depth_fps": 8.7,
+          "combined_fps": 3.38
+        },
+        {
+          "detector": "CPU",
+          "depth": "GPU",
+          "interval": 1,
+          "run": 2,
+          "load_avg": 6.89,
+          "detector_mean_ms": 283.63,
+          "detector_p95_ms": 377.83,
+          "detector_fps": 3.53,
+          "depth_mean_ms": 113.76,
+          "depth_p95_ms": 124.99,
+          "depth_fps": 8.79,
+          "combined_fps": 3.22
+        },
+        {
+          "detector": "CPU",
+          "depth": "GPU",
+          "interval": 1,
+          "run": 3,
+          "load_avg": 7.67,
+          "detector_mean_ms": 246.18,
+          "detector_p95_ms": 319.08,
+          "detector_fps": 4.06,
+          "depth_mean_ms": 112.66,
+          "depth_p95_ms": 125.29,
+          "depth_fps": 8.88,
+          "combined_fps": 2.86
+        }
+      ],
+      "median_detector_mean_ms": 283.63,
+      "median_detector_p95_ms": 377.83,
+      "median_depth_mean_ms": 113.76,
+      "median_depth_p95_ms": 125.29,
+      "median_combined_fps": 3.22,
+      "median_combined_fps_from_rows": 3.22
+    }
+  }
+}

@@ -1,0 +1,41 @@
+profile_version: 1
+calibration_id: 1bb6be846a87e2d9
+created_at_utc: '2026-12-17T11:38:47.621737+00:00'
+source: tum_freiburg1_desk
+lens: tum_freiburg1_rgb
+resolution: 640x480
+model_id: depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf
+model_hash: 876febbac26e5649bc042f013224a6b2982162716bb74dbc87bc61b41986c042
+method: huber
+model: affine
+scale: 0.7875138485849272
+shift_m: -0.23520174844418398
+condition_number: 7.62820565188556
+train_count: 32800
+validation_count: 14400
+train_residual_rms_m: 0.2509924582385948
+validation:
+  count: 14400
+  bias_m: -0.0030417399810202046
+  mae_m: 0.18353926295339704
+  rmse_m: 0.24403864712467144
+  median_abs_m: 0.1552175828240263
+  p95_abs_m: 0.4748080756755788
+  max_abs_m: 2.5171127944898988
+  max_relative_pct: 112.13838131480671
+  coverage: 1.0
+usable_range_m:
+- 0.49140000343322754
+- 3.884399890899658
+extrapolation: true
+reference_uncertainty_m: 0.0
+validated: true
+reason: affine (huber) сонгогдлоо; validation n=14400, RMSE=244.0 мм; validation хэсэг
+  нь train-ийн хүчинтэй мужаас гадуур (extrapolation)
+metadata:
+  fit_script: scripts/rgbd_benchmark.py
+  fit_split: tum_freiburg1_desk calibration frames
+  selection_split: tum_freiburg1_desk validation frames
+  seed: 0
+  pixels_per_frame: 400
+  stride: 5
