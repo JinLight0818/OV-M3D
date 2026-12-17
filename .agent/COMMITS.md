@@ -43,3 +43,15 @@ Branch `feat/measurement-quality-calibration` (base `iphone-app` @ `87d2db3`).
 | `e9af641` | `ci: force UTF-8 Python output and skip bash helper tests without bash` |
 | `e580117` | `test: skip bash helper contract on Windows` |
 | `8c06555` | `fix(ui): tolerate Windows temp cleanup during synthetic self-test` |
+
+## 2026-12-17 real TUM RGB-D video benchmark
+
+PR #1 merged to `iphone-app` (`fffe8e8`), PR #2 merged to `main` (`d222948`);
+new work is on PR #3 from `feat/measurement-quality-calibration` to `main`.
+
+| Hash | Message |
+|---|---|
+| `19a24dc` | `feat(measurement): flag extrapolated profile measurements as ESTIMATED` |
+| `b0d92e1` | `feat(benchmark): add TUM RGB-D benchmark protocol, evaluator and demo tools` |
+| `076bc83` | `docs(benchmark): record TUM RGB-D baseline/final metrics, plots and demo` |
+| `709bafb` | `docs: report TUM RGB-D real-video benchmark and limitations` |
