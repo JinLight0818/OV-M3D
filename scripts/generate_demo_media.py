@@ -1,10 +1,10 @@
 """Sample медиагаар OV-M3D-ийн README demo зураг/GIF ба attribution үүсгэнэ."""
 
 import argparse
-from datetime import datetime, timezone
 import json
-from pathlib import Path
 import sys
+from datetime import UTC, datetime
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -14,9 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts.fetch_samples import ManifestError, load_manifest  # noqa: E402
-from src.geometry.spatial_3d import Intrinsics, TrackSmoother  # noqa: E402
-from src.viz.hud_and_bev import label, render_frame  # noqa: E402
+from scripts.fetch_samples import ManifestError, load_manifest
+from src.geometry.spatial_3d import Intrinsics, TrackSmoother
+from src.viz.hud_and_bev import label, render_frame
 
 BEGIN = "<!-- BEGIN_SAMPLE_ATTRIBUTION -->"
 END = "<!-- END_SAMPLE_ATTRIBUTION -->"
@@ -249,7 +249,7 @@ def generate(manifest_path, samples_dir, out_dir, readme_path, *,
     except ValueError:
         pass
     demo = {
-        "generated": datetime.now(timezone.utc).isoformat(),
+        "generated": datetime.now(UTC).isoformat(),
         "mode": model_status,
         "manifest": str(manifest_ref),
         "outputs": outputs,

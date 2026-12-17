@@ -1,9 +1,15 @@
 """Depth Anything V2 (нэг дүрсээс метрээр гүн таамаглах загвар)."""
 
+from hashlib import sha256
+from pathlib import Path
+
 import cv2
 import numpy as np
 
 from .runtime import Runtime
+
+PREPROCESSING_ID = "letterbox_center_resize_cubic_replicate_rgb_imagenet"
+OUTPUT_CONVENTION = "axial_depth_estimated"
 
 
 def relative_focal_scale(config, fx, width):
@@ -11,8 +17,69 @@ def relative_focal_scale(config, fx, width):
     train_focal = config.get("train_focal_px")
     if train_focal is None:
         return 1.0
-    return float(fx) * float(config.get("focal_reference_width", 640)) / (
-        width * float(train_focal))
+    train_focal = float(train_focal)
+    reference_width = float(config.get("focal_reference_width", 640))
+    if (not np.isfinite(train_focal) or train_focal <= 0
+            or not np.isfinite(reference_width) or reference_width <= 0):
+        raise ValueError("Фокусын урт ба жишиг дүрсний өргөн эерэг байна.")
+    if fx is None:
+        return 1.0
+    fx = float(fx)
+    if not np.isfinite(fx) or fx <= 0 or float(width) <= 0:
+        raise ValueError("Камерын фокус ба дүрсний өргөн эерэг байна.")
+    return fx * reference_width / (float(width) * train_focal)
+
+
+def _file_sha256(path) -> str | None:
+    try:
+        target = Path(path)
+        if not target.is_file():
+            return None
+        digest = sha256()
+        with target.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1 << 20), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
+def model_metadata(config, input_size=None) -> dict:
+    """Гүний загварын гаралтын гэрээ, preprocessing болон файлын hash-ийг бүртгэнэ."""
+    height, width = input_size or input_size_from_config(config)
+    backend = str(config.get("backend", "openvino"))
+    ir_path = config.get("ir_path")
+    onnx_path = config.get("onnx_path")
+    hash_value = None
+    if backend in ("openvino", "onnx") and ir_path:
+        hash_value = _file_sha256(ir_path)
+        if backend == "openvino":
+            bin_path = Path(str(ir_path)).with_suffix(".bin")
+            bin_hash = _file_sha256(bin_path)
+            if hash_value and bin_hash:
+                hash_value = sha256((hash_value + bin_hash).encode("ascii")).hexdigest()
+    if hash_value is None and onnx_path:
+        hash_value = _file_sha256(onnx_path)
+    train_focal = config.get("train_focal_px")
+    return {
+        "profile_version": int(config.get("profile_version", 1)),
+        "backend": backend,
+        "model_id": str(config.get("hf_model") or ir_path or onnx_path or ""),
+        "model_hash": hash_value,
+        "input_size": [int(width), int(height)],
+        "preprocessing_id": PREPROCESSING_ID,
+        "normalization": {"mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225]},
+        "units": "m",
+        "output_convention": OUTPUT_CONVENTION,
+        "metric": bool(config.get("metric", True)),
+        "train_focal_px": None if train_focal is None else float(train_focal),
+        "focal_reference_width": float(config.get("focal_reference_width", 640)),
+        "depth_scale": float(config.get("depth_scale", 1.0)),
+    }
+
+
+def input_size_from_config(config):
+    return input_size(config)
 
 
 def input_size(config):
@@ -66,6 +133,13 @@ class DepthEstimator:
         self._focal_config = config.copy()
         self.mean = np.array([0.485, 0.456, 0.406], np.float32)
         self.std = np.array([0.229, 0.224, 0.225], np.float32)
+        self.metadata = model_metadata(config, (self.height, self.width))
+        if not isinstance(self.metadata["profile_version"], int) or self.metadata["profile_version"] < 1:
+            raise ValueError("Гүний профайлын хувилбар эерэг бүхэл тоо байна.")
+
+    @property
+    def model_hash(self):
+        return self.metadata.get("model_hash")
 
     @property
     def device(self):

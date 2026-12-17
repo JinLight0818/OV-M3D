@@ -1,14 +1,14 @@
 """PyInstaller one-dir desktop build with fixed vocabulary by default."""
 
 import argparse
-from importlib.metadata import packages_distributions
-from importlib.util import find_spec
 import os
-from pathlib import Path
 import shlex
 import shutil
 import subprocess
 import sys
+from importlib.metadata import packages_distributions
+from importlib.util import find_spec
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ENTRY = ROOT / "src" / "ui" / "desktop.py"

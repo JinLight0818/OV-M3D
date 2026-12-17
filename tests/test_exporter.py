@@ -189,3 +189,66 @@ def test_snapshot_keeps_additive_predicted_flag():
     )
     assert record["objects"][0]["predicted"] is True
     assert record["schema_version"] == 1
+
+
+def test_non_finite_measurements_become_null_and_blank_with_status(tmp_path):
+    record = build_snapshot_record(
+        source="camera:0", mode="mono", frame_index=4,
+        objects=[{
+            "track_id": 3, "label": "cup", "confidence": 0.8,
+            "box": [1, 2, 30, 40], "xyz_m": [float("nan"), 0.1, float("inf")],
+            "distance_m": float("nan"), "width_cm": None, "height_cm": 5.0,
+            "valid": False, "status": "INVALID", "reason": "Хүчинтэй гүн алга",
+            "uncertainty_m": float("nan"), "predicted": False,
+        }],
+        intrinsics={"fx": 600, "fy": 600, "cx": 320, "cy": 240},
+        image_size=(640, 480), calibration_id="cal-1", profile_id="prof-1",
+        detector_frame_index=4, depth_frame_index=3, depth_age_frames=1,
+        measurement_status="STALE", source_id="camera:0", session_id="sess-1",
+        model_hashes={"depth": "dhash", "detector": "xhash"},
+    )
+    assert record["objects"][0]["xyz_m"] == [None, 0.1, None]
+    assert record["objects"][0]["distance_m"] is None
+    assert record["unit"] == "m"
+    assert record["measurement_status"] == "STALE"
+    assert record["model_hashes"]["depth"] == "dhash"
+    _png, json_path = save_snapshot(tmp_path, np.zeros((8, 8, 3), np.uint8), record, stem="bad")
+    text = json_path.read_text(encoding="utf-8")
+    assert "NaN" not in text and "Infinity" not in text
+    loaded = json.loads(text)
+    assert loaded["objects"][0]["xyz_m"] == [None, 0.1, None]
+    assert loaded["profile_id"] == "prof-1"
+    csv_path = tmp_path / "bad.csv"
+    save_csv(csv_path, record)
+    with csv_path.open(newline="", encoding="utf-8-sig") as stream:
+        rows = list(csv.DictReader(stream))
+    assert rows[0]["status"] == "INVALID"
+    assert rows[0]["reason"] == "Хүчинтэй гүн алга"
+    assert rows[0]["x_m"] == "" and rows[0]["distance_m"] == "" and rows[0]["uncertainty_m"] == ""
+    assert rows[0]["z_m"] == "" and rows[0]["unit"] == "m"
+    assert rows[0]["profile_id"] == "prof-1"
+    assert rows[0]["depth_age_frames"] == "1"
+
+
+def test_export_failure_leaves_no_temp_and_preserves_existing(tmp_path):
+    from src.media import exporter
+
+    target = tmp_path / "existing.json"
+    target.write_text('{"old": 1}', encoding="utf-8")
+    original = exporter._json_text
+
+    def broken(data):
+        raise OSError("disk full simulation")
+
+    exporter._json_text = broken
+    try:
+        with pytest.raises(OSError):
+            exporter.save_json(target, {"new": 2})
+    finally:
+        exporter._json_text = original
+    assert target.read_text(encoding="utf-8") == '{"old": 1}'
+    assert not list(tmp_path.glob("*.tmp"))
+    blocker = tmp_path / "file"
+    blocker.write_text("x", encoding="utf-8")
+    with pytest.raises(OSError):
+        exporter.save_json(blocker / "out.json", {"a": 1})

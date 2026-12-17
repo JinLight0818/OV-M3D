@@ -1,0 +1,43 @@
+{
+  "description": "Independent pinhole reference fixture shared by Python and Swift tests.",
+  "intrinsics": {"fx": 600.0, "fy": 600.0, "cx": 320.0, "cy": 240.0},
+  "back_projection": {
+    "u": 440.0,
+    "v": 300.0,
+    "z": 2.0,
+    "x": 0.4,
+    "y": 0.2,
+    "z_out": 2.0,
+    "radial": 2.04939015319192
+  },
+  "planar_size": {
+    "z": 2.0,
+    "du_px": 120.0,
+    "dv_px": 60.0,
+    "width_m": 0.4,
+    "height_m": 0.2
+  },
+  "pair_same_depth": {
+    "a": [440.0, 300.0],
+    "b": [560.0, 360.0],
+    "z_a": 2.0,
+    "z_b": 2.0,
+    "distance_m": 0.4472135954999579,
+    "delta": [0.4, 0.2, 0.0]
+  },
+  "pair_different_depth": {
+    "a": [440.0, 300.0],
+    "b": [500.0, 300.0],
+    "z_a": 2.0,
+    "z_b": 3.0,
+    "distance_m": 1.1224972160321822,
+    "delta": [0.5, 0.1, 1.0]
+  },
+  "focal_scale": {
+    "fx": 600.0,
+    "width": 1280.0,
+    "train_focal_px": 600.0,
+    "reference_width": 640.0,
+    "factor": 0.5
+  }
+}

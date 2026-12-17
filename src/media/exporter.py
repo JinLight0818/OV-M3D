@@ -2,6 +2,7 @@
 
 import csv
 import json
+import math
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -11,6 +12,7 @@ import cv2
 import numpy as np
 
 SCHEMA_VERSION = 1
+APP_VERSION = "0.1.0"
 
 CSV_COLUMNS = (
     "kind", "timestamp_utc", "source", "frame_index", "mode",
@@ -19,7 +21,28 @@ CSV_COLUMNS = (
     "a_u", "a_v", "b_u", "b_v", "a_side", "b_side",
     "delta_x_m", "delta_y_m", "delta_z_m",
     "depth_device", "detector_device", "prompts",
+    "unit", "status", "reason", "uncertainty_m", "valid", "predicted",
+    "calibration_id", "profile_id", "detector_frame_index", "depth_age_frames",
+    "sensor_age_ms", "source_id", "session_id",
 )
+
+
+def _sanitize(value):
+    """NaN/Inf-ийг JSON-д null болгож, numpy төрлийг энгийн төрөл болгоно."""
+    if isinstance(value, dict):
+        return {str(key): _sanitize(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_sanitize(item) for item in value]
+    if isinstance(value, np.ndarray):
+        return [_sanitize(item) for item in value.tolist()]
+    if isinstance(value, (bool, np.bool_)):
+        return bool(value)
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    if isinstance(value, (float, np.floating)):
+        number = float(value)
+        return number if math.isfinite(number) else None
+    return value
 
 
 class ExportError(OSError):
@@ -44,10 +67,10 @@ def _intrinsics_dict(intrinsics):
 
 def _ruler_dict(item):
     if isinstance(item, Mapping):
-        return dict(item)
+        return _sanitize(dict(item))
     pair = item.pair
     a, b = item.a, item.b
-    return {
+    return _sanitize({
         "frame_index": int(item.frame_index),
         "a": {"u": float(a.u), "v": float(a.v), "side": str(a.side)},
         "b": {"u": float(b.u), "v": float(b.v), "side": str(b.side)},
@@ -55,7 +78,10 @@ def _ruler_dict(item):
         "delta_x_m": float(pair.delta_x_m),
         "delta_y_m": float(pair.delta_y_m),
         "delta_z_m": float(pair.delta_z_m),
-    }
+        "distance_uncertainty_m": getattr(pair, "distance_uncertainty_m", None),
+        "status": getattr(pair, "status", ""),
+        "reason": getattr(pair, "reason", ""),
+    })
 
 
 def build_snapshot_record(*, source="", mode="mono", frame_index=0,
@@ -65,25 +91,38 @@ def build_snapshot_record(*, source="", mode="mono", frame_index=0,
                           depth_frame_index=None, calibrated=False,
                           sensor=None, tof_seq=None, tof_age_ms=None,
                           tof_status=None, depth_every_n_frames=2,
-                          scale=1.0, shift_m=0.0, timestamp_utc=None):
+                          scale=1.0, shift_m=0.0, timestamp_utc=None,
+                          source_id="", session_id="", detector_frame_index=None,
+                          calibration_id="", profile_id="", model_hashes=None,
+                          depth_age_frames=None, measurement_status="",
+                          unit="m", app_version=APP_VERSION):
     """`experiments/collect_dataset.py`-той нийцэх snapshot JSON үүсгэнэ."""
     width, height = image_size
-    return {
+    return _sanitize({
         "schema_version": SCHEMA_VERSION,
+        "app_version": str(app_version),
         "timestamp_utc": timestamp_utc or datetime.now(UTC).isoformat(),
         "source": str(source),
+        "source_id": str(source_id),
+        "session_id": str(session_id),
         "mode": str(mode),
         "frame_index": int(frame_index),
         "objects": list(objects or ()),
         "pairs": list(pairs or ()),
         "ruler_measurements": [_ruler_dict(item) for item in (ruler_measurements or ())],
         "calibrated": bool(calibrated),
+        "calibration_id": str(calibration_id),
+        "profile_id": str(profile_id),
         "intrinsics": _intrinsics_dict(intrinsics),
         "image_size": [int(width), int(height)],
         "prompts": [str(word) for word in (prompts or ())],
         "depth_device": str(depth_device),
         "detector_device": str(detector_device),
         "depth_frame_index": None if depth_frame_index is None else int(depth_frame_index),
+        "detector_frame_index": (None if detector_frame_index is None
+                                 else int(detector_frame_index)),
+        "depth_age_frames": (None if depth_age_frames is None
+                             else int(depth_age_frames)),
         "sensor": sensor,
         "tof_seq": tof_seq,
         "tof_age_ms": tof_age_ms,
@@ -91,11 +130,14 @@ def build_snapshot_record(*, source="", mode="mono", frame_index=0,
         "depth_every_n_frames": int(depth_every_n_frames),
         "scale": float(scale),
         "shift_m": float(shift_m),
-    }
+        "unit": str(unit),
+        "measurement_status": str(measurement_status),
+        "model_hashes": dict(model_hashes or {}),
+    })
 
 
 def _json_text(data):
-    return json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False)
+    return json.dumps(_sanitize(data), ensure_ascii=False, indent=2, allow_nan=False)
 
 
 def save_snapshot(directory, image, record, stem=None):
@@ -138,6 +180,16 @@ def save_json(path, data):
     return path
 
 
+def _csv_value(value):
+    """CSV-д invalid утгыг хоосон нүд болгож, тоог бүрэн нарийвчлалтай бичнэ."""
+    if value is None:
+        return ""
+    if isinstance(value, (float, np.floating)):
+        number = float(value)
+        return "" if not math.isfinite(number) else number
+    return value
+
+
 def _base_row(record):
     prompts = record.get("prompts") or ()
     return {
@@ -148,6 +200,14 @@ def _base_row(record):
         "depth_device": record.get("depth_device", ""),
         "detector_device": record.get("detector_device", ""),
         "prompts": ", ".join(str(word) for word in prompts),
+        "unit": record.get("unit", "m"),
+        "calibration_id": record.get("calibration_id", ""),
+        "profile_id": record.get("profile_id", ""),
+        "detector_frame_index": record.get("detector_frame_index", ""),
+        "depth_age_frames": record.get("depth_age_frames", ""),
+        "sensor_age_ms": record.get("tof_age_ms", ""),
+        "source_id": record.get("source_id", ""),
+        "session_id": record.get("session_id", ""),
     }
 
 
@@ -156,24 +216,32 @@ def measurement_rows(record):
     base = _base_row(record)
     rows = []
     for obj in record.get("objects") or ():
+        xyz = obj.get("xyz_m") or [None, None, None]
         row = dict(base)
         row.update({
             "kind": "object", "track_id": obj.get("track_id"),
             "label": obj.get("label"), "confidence": obj.get("confidence"),
-            "x_m": obj.get("xyz_m", [None, None, None])[0],
-            "y_m": obj.get("xyz_m", [None, None, None])[1],
-            "z_m": obj.get("xyz_m", [None, None, None])[2],
+            "x_m": xyz[0] if len(xyz) > 0 else None,
+            "y_m": xyz[1] if len(xyz) > 1 else None,
+            "z_m": xyz[2] if len(xyz) > 2 else None,
             "distance_m": obj.get("distance_m"),
             "width_cm": obj.get("width_cm"), "height_cm": obj.get("height_cm"),
+            "status": obj.get("status", ""), "reason": obj.get("reason", ""),
+            "uncertainty_m": obj.get("uncertainty_m"),
+            "valid": obj.get("valid", ""),
+            "predicted": bool(obj.get("predicted", False)),
         })
-        rows.append(row)
+        rows.append({key: _csv_value(value) for key, value in row.items()})
     for pair in record.get("pairs") or ():
         row = dict(base)
         row.update({
             "kind": "pair", "pair_ids": "-".join(str(i) for i in pair.get("ids", ())),
             "distance_m": pair.get("distance_m"),
+            "status": pair.get("status", ""), "reason": pair.get("reason", ""),
+            "uncertainty_m": pair.get("uncertainty_m"),
+            "valid": pair.get("valid", ""),
         })
-        rows.append(row)
+        rows.append({key: _csv_value(value) for key, value in row.items()})
     for item in record.get("ruler_measurements") or ():
         a = item.get("a", {})
         b = item.get("b", {})
@@ -185,8 +253,10 @@ def measurement_rows(record):
             "a_side": a.get("side"), "b_side": b.get("side"),
             "delta_x_m": item.get("delta_x_m"), "delta_y_m": item.get("delta_y_m"),
             "delta_z_m": item.get("delta_z_m"),
+            "status": item.get("status", ""), "reason": item.get("reason", ""),
+            "uncertainty_m": item.get("distance_uncertainty_m"),
         })
-        rows.append(row)
+        rows.append({key: _csv_value(value) for key, value in row.items()})
     return rows
 
 

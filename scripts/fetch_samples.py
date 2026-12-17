@@ -1,13 +1,13 @@
 """OV-M3D-ийн лицензтэй sample медиа татах, шалгах хэрэгсэл."""
 
 import argparse
-from datetime import datetime, timezone
 import hashlib
 import json
-from pathlib import Path
 import re
 import sys
 import time
+from datetime import UTC, datetime
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -52,8 +52,7 @@ def _expected_magic(content_type):
 
 def _html(data):
     head = data[:512].lstrip().lower()
-    return head.startswith(b"<!doctype html") or head.startswith(b"<html") \
-        or b"<head" in head
+    return head.startswith((b"<!doctype html", b"<html")) or b"<head" in head
 
 
 def _validate_file(path, item):
@@ -213,7 +212,7 @@ def _write_report(path, manifest_path, results):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
-        "validated_at": datetime.now(timezone.utc).isoformat(),
+        "validated_at": datetime.now(UTC).isoformat(),
         "manifest": str(manifest_path),
         "items": results,
     }

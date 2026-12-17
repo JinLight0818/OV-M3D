@@ -14,7 +14,14 @@ import yaml
 
 from src.calibration.camera_calibrate import rectification
 from src.cli import ArgumentParser
-from src.geometry.spatial_3d import TrackSmoother, distance_3d, measure_object
+from src.geometry.spatial_3d import (
+    STATUS_ESTIMATED,
+    STATUS_INVALID,
+    STATUS_VALIDATED,
+    TrackSmoother,
+    distance_3d,
+    measure_object_detailed,
+)
 from src.models.depth_estimator import DepthEstimator
 from src.models.detector import Detector
 from src.sensor.esp32_tof import SerialReader, ToFFusion
@@ -44,26 +51,69 @@ def save_snapshot(directory, screen, record):
     return output
 
 
-def measure(detections, depth, k, smoothing, sampling):
-    objects, measurements = [], {}
+def measure(detections, depth, k, smoothing, sampling, *, calibrated=False,
+            profile_validated=False, relative_uncertainty=0.0,
+            depth_age_frames=None, source="monocular_depth"):
+    """Detections-ийг гүнээс хэмжиж, valid/invalid бүх объектыг status-тай буцаана."""
+    objects, measurements, qualities = [], {}, {}
     for det in detections:
-        value = measure_object(depth, det.box, k, **sampling)
-        if value is None:
-            continue
         track_id = int(det.track_id)
-        m = smoothing.update(track_id, value)
-        measurements[track_id] = m
-        objects.append({
+        detailed = measure_object_detailed(
+            depth, det.box, k, **sampling, calibrated=calibrated,
+            profile_validated=profile_validated,
+            relative_uncertainty=relative_uncertainty)
+        base = {
             "track_id": track_id, "label": det.label,
             "confidence": float(det.confidence),
-            "box": list(map(float, det.box)), "xyz_m": [m.x, m.y, m.z],
+            "box": list(map(float, det.box)),
+            "predicted": bool(getattr(det, "predicted", False)),
+            "source": source,
+            "depth_age_frames": depth_age_frames,
+        }
+        if detailed is None:
+            objects.append({
+                **base,
+                "xyz_m": None, "distance_m": None,
+                "width_cm": None, "height_cm": None,
+                "valid": False, "status": STATUS_INVALID,
+                "reason": "Хүчинтэй гүний түүвэр хүрэлцэхгүй эсвэл ROI хүчингүй",
+                "uncertainty_m": None, "valid_ratio": 0.0,
+                "sample_count": 0, "spread_m": None,
+            })
+            continue
+        value, quality = detailed
+        m = smoothing.update(track_id, value)
+        measurements[track_id] = m
+        qualities[track_id] = quality
+        objects.append({
+            **base,
+            "xyz_m": [m.x, m.y, m.z],
             "distance_m": m.distance_m, "width_cm": m.width_cm,
             "height_cm": m.height_cm,
-            "predicted": bool(getattr(det, "predicted", False)),
+            "valid": True, "status": quality.status, "reason": quality.reason,
+            "uncertainty_m": quality.uncertainty_m,
+            "uncertainty_width_cm": quality.uncertainty_width_cm,
+            "uncertainty_height_cm": quality.uncertainty_height_cm,
+            "valid_ratio": quality.valid_ratio,
+            "sample_count": quality.sample_count,
+            "spread_m": quality.spread_m,
+            "depth_age_frames": depth_age_frames,
         })
     smoothing.retain([d.track_id for d in detections])
-    pairs = [{"ids": [a, b], "distance_m": distance_3d(measurements[a], measurements[b])}
-             for a, b in combinations(measurements, 2)]
+    pairs = []
+    for a, b in combinations(measurements, 2):
+        first, second = measurements[a], measurements[b]
+        distance = distance_3d(first, second)
+        qa, qb = qualities[a], qualities[b]
+        status = (STATUS_VALIDATED if qa.status == STATUS_VALIDATED
+                  and qb.status == STATUS_VALIDATED else STATUS_ESTIMATED)
+        pairs.append({
+            "ids": [a, b], "distance_m": distance,
+            "uncertainty_m": float((qa.uncertainty_m ** 2 + qb.uncertainty_m ** 2) ** 0.5),
+            "status": status, "valid": True,
+            "reason": "" if status == STATUS_VALIDATED else (
+                qa.reason if qa.status != STATUS_VALIDATED else qb.reason),
+        })
     return objects, pairs
 
 
