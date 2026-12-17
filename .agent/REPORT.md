@@ -260,8 +260,9 @@ freiburg1_desk2 holdout дээр baseline-тай харьцуулсан. Holdout
 - Python: **184 passed**; ruff clean; Swift: **94 passed**.
 - Шинэ: `tests/test_rgbd_benchmark.py` (association, split, masks/metrics,
   manifest/protocol), range/extrapolation test.
-- CI/PR: энэ шатны commit push дараа PR #1 шинэчлэгдэнэ; эцсийн run-ийг
-  commit log/PR-ээс үзнэ.
+- CI/PR: https://github.com/JinLight0818/OV-M3D/pull/3 (base main);
+  run `50048116093` Ubuntu/Windows/Swift бүгд PASS. PR #1, #2 өмнөх шат
+  хэрэглэгчээр merge хийгдсэн (`fffe8e8`, `d222948`).
 
 ## UNVERIFIED
 

@@ -55,3 +55,4 @@ new work is on PR #3 from `feat/measurement-quality-calibration` to `main`.
 | `b0d92e1` | `feat(benchmark): add TUM RGB-D benchmark protocol, evaluator and demo tools` |
 | `076bc83` | `docs(benchmark): record TUM RGB-D baseline/final metrics, plots and demo` |
 | `709bafb` | `docs: report TUM RGB-D real-video benchmark and limitations` |
+| `ac9610b` | `test: wait for recovered frame after stream reconnect on slow CI` |
