@@ -1,0 +1,57 @@
+{
+  "manifest_version": 1,
+  "created_at_utc": "2026-12-17T12:29:20.284671+00:00",
+  "rgb_only_contract": "Production input is one phone RGB camera (or RGB replay). No ToF/LiDAR/Kinect/depth sensor or reference depth in runtime.",
+  "phone_connection_probe_2026_12_17": {
+    "apple_usb_device": false,
+    "lsusb_apple_match": false,
+    "usbmuxd_active": false,
+    "iproxy_installed": false,
+    "idevice_id_installed": false,
+    "local_ip": "192.168.0.129/24",
+    "droidcam_default_192.168.0.224_4747": "unreachable",
+    "hp_webcam": "/dev/video0 exists, lens shutter closed (mean ~1.7), not usable for object benchmark",
+    "physical_phone_status": "UNVERIFIED"
+  },
+  "entries": [
+    {
+      "id": "iphone15pro_live_usb_tunnel",
+      "interface": "iPhone USB-C -> usbmuxd/iproxy -> http://127.0.0.1:4747/video (DroidCam)",
+      "transport": "usb_tunnel",
+      "device_id": "iphone15pro-user",
+      "status": "UNVERIFIED",
+      "reason": "No Apple USB device attached; usbmuxd inactive; iproxy/idevice_id not installed.",
+      "start_command": "scripts/iphone_usb.sh 4747 4747 && .venv-desktop/bin/python scripts/phone_rgb_pipeline.py --source http://127.0.0.1:4747/video --profile data/phone_benchmark/profiles/<iphone_profile>.yaml --transport usb_tunnel --device-id iphone15pro-user --lens <lens> --out-dir results/phone_benchmark/live_usb"
+    },
+    {
+      "id": "iphone15pro_live_wifi_mjpeg",
+      "interface": "DroidCam Wi-Fi MJPEG (phone and PC on same LAN)",
+      "transport": "wifi_mjpeg",
+      "device_id": "iphone15pro-user",
+      "url_template": "http://<phone-ip>:4747/video",
+      "status": "UNVERIFIED",
+      "reason": "No phone stream reachable on current LAN 192.168.0.129/24 (192.168.0.224:4747 returned no response).",
+      "start_command": ".venv-desktop/bin/python scripts/phone_rgb_pipeline.py --source http://<phone-ip>:4747/video --profile data/phone_benchmark/profiles/<iphone_profile>.yaml --transport wifi_mjpeg --device-id iphone15pro-user --lens <lens> --out-dir results/phone_benchmark/live_wifi"
+    },
+    {
+      "id": "replay_tum_desk2_rgb_only_fixture",
+      "interface": "Offline RGB-only replay through the phone pipeline (local TUM RGB video)",
+      "video_local": "data/phone_benchmark/video/replay_tum_desk2_127f_10fps.mp4",
+      "video_sha256": "ab92d544916a00adc392e02c7d34ffc6aecba15dd672023ed400f8cdc58a50db",
+      "video_bytes": 3798412,
+      "resolution": [
+        640,
+        480
+      ],
+      "fps": 10.0,
+      "frames": 127,
+      "transport": "replay",
+      "device_id": "replay-fixture",
+      "profile": "data/phone_benchmark/profiles/replay_tum_desk2.yaml",
+      "phone_recorded": false,
+      "license": "TUM RGB-D freiburg1_desk2 RGB frames, CC BY 4.0 (Sturm et al., IROS 2012)",
+      "status": "REPLAY_FIXTURE_NOT_PHONE",
+      "reason": "No physical iPhone attached; used to prove RGB-only pipeline, profile checks, export and demo. Not phone accuracy evidence."
+    }
+  ]
+}

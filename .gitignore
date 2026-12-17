@@ -59,3 +59,11 @@ data/benchmark/**/*.tgz
 !results/benchmark/**
 !results/demo/
 !results/demo/**
+
+# Phone RGB-only benchmark: manifest/profile/schema/replay fixture and small results are tracked;
+# physical raw sessions and large personal phone recordings stay local.
+!data/phone_benchmark/
+!data/phone_benchmark/**
+data/phone_benchmark/raw/
+!results/phone_benchmark/
+!results/phone_benchmark/**

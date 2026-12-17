@@ -1,0 +1,30 @@
+# OV-M3D утасны RGB-only камерын профайл (жишээ template).
+# Бодит утгыг calibration wizard/phone profile tool-оор үүсгэнэ.
+profile_version: 1
+profile_id: "<16-hex-id>"
+created_at_utc: "<ISO-8601 UTC>"
+device_id: "iphone15pro-<privacy-safe-id>"
+lens: "rear-wide-1x"
+zoom: 1.0
+resolution: [1920, 1080]
+orientation: "landscape_right"   # portrait | portrait_upside_down | landscape_left | landscape_right
+mirror: false
+transport: "wifi_mjpeg"          # wifi_mjpeg | usb_tunnel | replay | local_camera
+intrinsics:
+  model: "pinhole_radial"
+  width: 1920
+  height: 1080
+  fx: 1500.0
+  fy: 1500.0
+  cx: 959.5
+  cy: 539.5
+  distortion: [0.0, 0.0, 0.0, 0.0, 0.0]
+  calibrated: false
+calibration_id: "<calibration-file-id>"
+square_mm: 25.0
+validated: false
+valid_working_range_m: null
+model_id: "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf"
+model_hash: "<sha256 of depth IR xml+bin>"
+notes: "Template only; not a calibrated profile."
+provenance: {}
