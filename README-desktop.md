@@ -97,34 +97,70 @@ Self-test нь OpenVINO detector-ийг CPU дээр ажиллуулна. `mode
 
 Desktop дээр зураг, видео, USB камер эсвэл сүлжээний урсгал нээнэ. Ижил кадрын depth болон detection бэлэн болоход объектын хэмжээс, хоорондын зайг шинэчилнэ. HUD хэмжилтийн кадрын хоцролтыг харуулна. Хоёр цэгийн зайг шугамаар хэмжиж, агшныг PNG, CSV эсвэл JSON хэлбэрээр хадгалж болно.
 
-ESP32 ToF нэгтгэлийг `src.app`-ийн хуучин OpenCV цонхтой горимоор ашиглана. Уг горимыг болон камераар шууд шахматын калибрлал хийхийг GUI OpenCV бүхий тусдаа орчноос ажиллуулна.
+ESP32 ToF нэгтгэлийг `src.app`-ийн хуучин OpenCV цонхтой горимоор ашиглана. Desktop дээр камерын калибровкыг **Камерын дотоод үзүүлэлт → Калибровк wizard…** цонхоор зурагтай хавтас эсвэл бодит камераас шууд (Qt дотор, HighGUIгүйгээр) хийнэ. ToF-ийн desktop UI автомат калибровк хараахан нэмэгдээгүй.
 
 ## Тооцооллын урсгал
 
-1. Гажилт зассан нэг кадрыг илрүүлэгч ба гүний загварт зэрэг өгнө. Суурь тохиргоонд илрүүлэгч CPU дээр, гүн Intel GPU дээр ажиллана. Жинг FP16 (16 битийн хөвөгч таслал)-аар шахаж хадгална.
+1. Гажилт зассан нэг кадрыг илрүүлэгч ба гүний загварт ижил `FrameJob`-оор зэрэг өгнө. Суурь тохиргоонд detector нь Intel GPU дээр `precision: f32`, гүн нь Intel GPU дээр ажиллана. GPU байхгүй эсвэл NaN/Inf/compile алдаа гарвал CPU руу шилжиж, шалтгааныг HUD/status bar-д харуулна.
 2. Илрүүлэгчийн тогтмол үгсийг дахин кодлох шаардлагагүй. Шинэ үгсийг desktop-д ашиглахын тулд detector-ийг дахин хөрвүүлнэ. Нэмэлт PyTorch backend болон `dynamic_fallback` нь тусдаа экспортын орчинд ажиллана. `onnx` ба `openvino` нь хөрвүүлсэн үгсийг ашиглана. ByteTrack (объектыг кадр дамнуулан дугаарлах арга) хүрээ ба дугаарыг буцаана.
-3. `depth_every_n_frames: 2` үед гүнийг хоёр кадр тутамд шинэчилнэ. Хурдан хөдөлгөөн хэмжихэд 1 гэж тохируулна. Гүний утгыг хүрээний төвийн өргөн, өндрийн 38 хувиас 30-р хувийн эрэмбээр сонгоно. Параметрийг 50 болговол медиан хэрэглэнэ.
-4. Мэдрэгчийн шинэ багцыг тухайн кадртай тулгана. Нэг бүсээр масштаб, 64 бүсээр масштаб ба шилжилтийг олно. Параллакс (хоёр линзний байрлалын зөрүү) болон хавтангийн эргэлтийг тооцно. Хүчингүй багц ирэхэд сүүлчийн тохируулгыг хадгална.
-5. 3D (гурван хэмжээст) координат болон харагдах хэмжээг олж, дугаар бүрд EMA (экспоненциал жинтэй дундаж) эсвэл Kalman Filter (төлөвийн эргэлзээг тооцох шүүлтүүр) хэрэглэнэ. Агшинд хадгалсан зайг шүүсэн координатаас тооцдог. [Урсгалын зураг ба багцын бүтэц](docs/03_system_architecture.md) · [Математик үндэслэл](docs/02_methodology_math.md)
+3. `depth_every_n_frames: 4` үед гүнийг дөрвөн кадр тутамд шинэчилнэ; «Нарийвчлалтай хэмжих» профайлд 1 болно. Гүний утгыг хүрээний төвийн өргөн, өндрийн 38 хувиас 30-р хувийн эрэмбээр сонгоно. Параметрийг 50 болговол медиан хэрэглэнэ.
+4. Detector болон depth-ийн үр дүнг **ижил frame index**-ээр хослоно; detector-ийн үр дүнг 32 кадрын хязгаарлагдмал cache-д хадгалж, depth удаан ирсэн ч тэр кадрын хослолыг олно. Хослол хоцорсон бол `STALE` ба `depth_age_frames`-ээр тэмдэглэнэ. Frame discontinuity, seek, source/prompt/model change үед cache, tracker, smoother цэвэрлэгдэнэ.
+5. Мэдрэгчийн шинэ багцыг тухайн кадртай тулгана. Нэг бүсээр масштаб, 64 бүсээр Huber-robust масштаб ба шилжилтийг олно. Бүсийн `status == 0` хүчинтэй, бусад нь хүчингүй; хангалттай хүчинтэй бүс байхгүй, seq давхардсан/хуучин, эсвэл зай мужнаас гарсан багц татгалзана. Параллакс (хоёр линзний байрлалын зөрүү) болон хавтангийн эргэлтийг тооцно. Коэффициент `max_age_s` (default 2 с)-ээс хуучирвал хэрэглэхгүй.
+6. 3D (гурван хэмжээст) координат болон харагдах хэмжээг олж, дугаар бүрд EMA (экспоненциал жинтэй дундаж) эсвэл Kalman Filter (төлөвийн эргэлзээг тооцох шүүлтүүр) хэрэглэнэ. Агшинд хадгалсан зайг шүүсэн координатаас тооцдог. [Урсгалын зураг ба багцын бүтэц](docs/03_system_architecture.md) · [Математик үндэслэл](docs/02_methodology_math.md)
+
+## Хэмжилтийн чанар ба uncertainty
+
+- Хэмжилт бүр `status` (`VALIDATED`, `ESTIMATED`, `STALE`, `INVALID`, `UNVERIFIED`), `reason`, `valid_ratio`, `sample_count`, `spread_m`, `uncertainty_m`, `source`, `depth_age_frames`-тэй. UI-ийн объектын хүснэгтэд зайг `±` uncertainty-тэй, төлөвийг тусдаа баганад харуулна.
+- `measure_object` нь ROI-ийн хүчинтэй пикселийн харьцаа ≥0.5 ба ROI хэмжээнээс хамаарсан хамгийн бага түүврийн тоо (`max(4, min(64, ceil(0.02·ROI)))`) хангагдаагүй бол хэмжилт өгөхгүй. UI/export-д ийм объект `INVALID` + шалтгаантайгаар үлдэнэ; pair тооцохгүй.
+- Uncertainty нь түүврийн MAD-аас гарсан стандарт алдаа болон (профайл байвал) validation RMSE-ээс гарсан харьцангуй алдааг квадрат нийлбэрээр нэгтгэж, `R`, өргөн, өндөр рүү Jacobian-аар тараана. Энэ нь **самплын + профайлын** тодорхойгүй байдал; загварын системтэй bias-ыг бодит reference хэмжилтгүйгээр мэдэх боломжгүй тул калибровкгүй үед `ESTIMATED` гэж тэмдэглэнэ.
+- `VALIDATED` болгохын тулд камерын intrinsics нь `calibrated: true` байх ба гүний scale профайл нь тусдаа validation ажиглалтаар баталгаажсан (`validated: true`) байна.
+- Export (JSON/CSV/PNG/MP4) нь ижил кадрын объект/pair/ruler-ийг `unit: "m"`, `calibration_id`, `profile_id`, `detector_frame_index`, `depth_age_frames`, `measurement_status`, `model_hashes`, `source_id`, `session_id`-тай хадгална. NaN/Inf нь JSON-д `null`, CSV-д хоосон нүд + `status`/`reason` болно; бичих үйлдэл атомик ба түр файл үлдээхгүй.
 
 ## Камер ба фокус
 
-9×6 **дотоод булантай** буюу 10×7 нүдтэй хавтгай самбар ашиглана. Нэг нүдний талыг миллиметрээр хэмжинэ. Доорх жишээнд 25 мм-ийг ашиглав. Самбарыг дүрсний төв, булан, ойр ба хол зайд, зүүн баруун болон дээш доош өөр өөр налуутай харуулж, байрлал бүрд зай авах товч дарна. Дор хаяж найман байрлал авна. `Q` дарахад үр дүн `config/camera_intrinsics.yaml` файлд бичигдэнэ.
+9×6 **дотоод булантай** буюу 10×7 нүдтэй хавтгай самбар ашиглана. Нэг нүдний талыг миллиметрээр хэмжинэ (жишээ нь 25 мм). Самбарыг дүрсний төв, булан, бүх quadrant, ойр ба хол зайд, зүүн баруун болон дээш доош өөр өөр налуутай, бүрэн харагдуулж авна. Хамгийн багадаа 8 ялгаатай, хурц, ирмэгээс таслагдаагүй кадр хэрэгтэй; зорилт 15–25. Давхардсан, бүдэг, таслагдсан кадрыг wizard болон CLI автоматаар татгалзана.
+
+**Desktop wizard (санал болгож буй):** Controls → **Камерын дотоод үзүүлэлт → Калибровк wizard…**.
+- «Хавтас сонгох» → зурагтай хавтсыг уншиж буланг автоматаар илрүүлнэ, эсвэл «Камер эхлүүлэх» → «Кадр авах»-аар бодит камераас авна (Qt дотор, HighGUI дуудахгүй).
+- Нүдний бодит хэмжээг мм-ээр оруулж «Тохируулах ба хадгалах» дарна.
+- Кадруудын 25% (дор хаяж 2) нь **holdout validation** болж фитэд орохгүй; үр дүнд `fit_rms_px`, `heldout_p95_px`, `heldout_rms_px`, per-view RMS, `validation_indices`, `calibration_id`, `model: pinhole_radial`, `square_mm` хадгална. Reprojection px нь метрийн 3D алдааны хэмжүүр биш гэдгийг тайланд тэмдэглэнэ.
+- `config/camera_intrinsics.yaml` атомикаар бичигдэж, өмнөх файл `.bak` болж хадгалагдана. «Сүүлчийн backup сэргээх» товчоор буцаана.
+- Calibration нь `source_id`/`lens` metadata-тай бол өөр source/линз дээр `resolve_intrinsics` fallback болгож, HUD/status-д шалтгааныг харуулна. Нягтрал өөрчлөгдөхөд intrinsics-ийг пикселийн төвийн дүрмээр масштаблана; aspect зөрвөл 60° HFOV fallback бөгөөд `ESTIMATED`.
+
+CLI (зургаас, HighGUIгүй):
 
 ```bash
-QT_QPA_PLATFORM=xcb python -m src.calibration.camera_calibrate --camera 0 --square-mm 25
+python -m src.calibration.camera_calibrate --images 'data/calibration/*.png' --square-mm 25
 ```
 
-Зургаас тооцоход `--images 'data/calibration/*.png'` сонголт өгнө. Анхны файл 640×480 дүрсний ойролцоолол тул өөрийн камерын утгаар солих хүртэл хэмжээг урьдчилсан гэж үзнэ. Бичлэгийн үед калибрлалтай ижил харах өнцөг, фокус, тайралтыг хадгална. Desktop-ийн `train_focal_px`-ийн анхны утга `null` байна. `554.26` px-ийг 640 px жишиг өргөнд ашиглах бол тусдаа хэмжилтээр туршина.
+Анхны `config/camera_intrinsics.yaml` нь 640×480, `fx=fy=600` ойролцоолол (`calibrated: false`) тул өөрийн камерын утгаар солих хүртэл бүх хэмжилт `ESTIMATED` байна. Бичлэгийн үед калибрлалтай ижил харах өнцөг, фокус, тайралтыг хадгална. Desktop-ийн `train_focal_px`-ийн анхны утга `null` (батлагдсан жишиг фокусгүйгээр focal correction хийхгүй).
 
-### Desktop-ийн depth scale
+### Desktop-ийн depth scale (олон цэг)
 
-1. Камераа хэмжихдээ хэрэглэх нягтрал, линз, zoom-оор тохируулна. Боломжтой бол фокусыг түгжиж, цахим тогтворжуулалтыг унтраана.
-2. Камерын дотоод үзүүлэлт бэлэн бол түүнийг хэрэглэнэ. Мэдэж буй хэвтээ өнцгийг **Хэвтээ харах өнцөг** талбарт оруулаад **Тохируулах** дарна.
-3. Хавтгай гадаргууг кадрын төвд эгц байрлуулж, камерын линзнээс гадаргуу хүртэлх зайг хэмжинэ.
-4. **Мэдэгдэж буй зайгаар калибрлах…** дээр дарж, хөлдөөсөн зураг дахь тэмдэг гадаргуу дээр байгааг шалгана. Зайг метрээр оруулаад **Хадгалах** дарна.
+1. Камераа хэмжихдээ хэрэглэх нягтрал, линз, zoom-оор тогтоож, rigid байрлуулна. Фокус/zoom/тайралт өөрчилбөл дахин калибрлана.
+2. Камерын дотоод үзүүлэлтийг wizard-аар бодож, шаардлагатай бол хэвтээ харах өнцгийг оруулна.
+3. **Олон цэгийн scale калибровк…** (эсвэл CLI) ашиглана. 0.5 / 1.0 / 1.5 / 2.0 / 2.5 / 3.0 м орчимд бодит target байрлуулж, туузаар хэмжсэн зайг метрээр оруулж дээж нэмнэ. Зарим зайг **validation** гэж тэмдэглэж фитэд оруулахгүй (дор хаяж 3 train, 3 validation; нийт ≥6 бие даасан зай). Нэг байрлалд 30–100 fresh кадрын медианыг ашиглана.
+4. UI dialog нь `scale` (`a·Z_raw`) ба `affine` (`a·Z_raw+b`) хоёрыг train дээр Huber IRLS-ээр фит хийж, validation дээр RMSE-ээр харьцуулна. Affine нь зөвхөн validation RMSE-г ≥5% (ба 1e-6 м-ээс дээш) сайжруулж, condition ≤1e6 үед сонгогдоно. Validation нь train-ийн зайны мужаас гадуур бол `extrapolation: true`.
+5. Профайл нь source, resolution, model id/hash, `a`, `b`, fit статистик, validation MAE/RMSE/p95/Emax/coverage, usable range, reference uncertainty, огноо, `calibration_id`-тайгаар QSettings профайлд (UI) эсвэл YAML-д (CLI) атомикаар хадгалагдана; хуучин файл `.bak`. UI профайлыг source/resolution/model hash таарвал л автоматаар ачаална.
+6. Гүн засах дараалал: `raw depth → focal/model correction → profile (a·z+b) → valid mask → geometry → smoothing`. Scale давхар үржихгүй (UI depth spin нь `a`-г л харуулж, `b` тусдаа хадгална).
 
-Програм төвийн 7×7 пикселийн медиан гүнээр `depth_scale` тооцож, эх сурвалж болон кадрын нягтралын профайлд хадгална. Өөр нягтрал, линз эсвэл тайралт хэрэглэвэл профайлыг хэмжилтээр дахин шалгана. Тохируулсны дараа өөр хэд хэдэн зайд бодит хэмжүүртэй харьцуулна.
+CLI-ээр бодит кадр цуглуулах (камер эсвэл видео; `--non-interactive` зөвхөн видео туршилтад):
+
+```bash
+# Зай бүрд 30 fresh кадр; 4 дэх зай бүр validation; нэгтгэсэн + түүхий CSV
+.venv-desktop/bin/python scripts/capture_scale_samples.py \
+  --source 0 --distances 0.5,1.0,1.5,2.0,2.5,3.0 --frames 30 \
+  --validation-every 4 --output data/scale_observations.csv \
+  --raw-output data/scale_raw_frames.csv
+
+# Fit + holdout validation + YAML профайл
+.venv-desktop/bin/python scripts/calibrate_scale.py \
+  --observations data/scale_observations.csv --output data/scale_profile.yaml \
+  --source camera:0 --resolution 640x480 --model-id depth-anything-v2-metric-indoor-small \
+  --reference-uncertainty-m 0.002
+```
+
+Хуучин «Мэдэгдэж буй зайгаар калибрлах…» нэг цэгийн горим хэвээр байгаа боловч `validated: false` тул `ESTIMATED` гэж тэмдэглэгдэнэ. Нэг цэгийн scale-ыг зөвхөн хурдан шалгалтад ашиглана.
 
 ## ESP32 холбох ба бэхлэх
 
@@ -200,9 +236,50 @@ python scripts/generate_demo_media.py
 ## Өгөгдөл ба баталгаажуулалт
 
 ```bash
-python -m pytest -q
-python -m experiments.evaluate_results --synthetic
+QT_QPA_PLATFORM=offscreen .venv-desktop/bin/python -m pytest -q
+.venv-desktop/bin/python -m ruff check src tests scripts hooks
+QT_QPA_PLATFORM=offscreen .venv-desktop/bin/ov-m3d-desktop --self-test
+.venv-desktop/bin/ov-m3d-desktop --diagnose
+.venv-desktop/bin/python scripts/check_model_parity.py --runs 10
 ```
+
+2026-12-17-нд энэ машин дээр бодитоор ажиллуулсан үр дүн (Ubuntu, Python
+3.12.16, OpenVINO 2026.1.0, PySide6 6.12.1, Intel Core 5 120U + iGPU):
+
+| Шалгалт | Үр дүн |
+|---|---|
+| Python тест | **177 passed** (`QT_QPA_PLATFORM=offscreen`) |
+| Ruff | clean |
+| Swift `OVM3DCore` XCTest (Linux Swift 6.1.2) | **94 passed**, 0 failure |
+| `ov-m3d-desktop --self-test` | ViewTransform, MainWindow, Detector (CPU), Depth OK |
+| Synthetic exact fixture (Python + Swift, `tests/fixtures/metric_fixtures.json`) | X=0.4, Y=0.2, Z=2, R=2.04939 м; W=0.4, H=0.2 м; pair/ruler 1e-9/1e-12 тэнцсэн |
+| Camera calibration synthetic 16 view (12 fit + 4 holdout) | Fit RMS ≤0.5 px, holdout p95 ≤1 px |
+| Depth model CPU/GPU (same 1280×854 image, OpenVINO, 10 runs) | finite 100%, mean abs diff 2.33 мм, p95 5.78 мм, max 21.8 мм; CPU 519 ms / GPU 116 ms |
+| Depth ONNX vs OpenVINO (same input, `.venv` onnxruntime vs `.venv-desktop`) | max abs diff 0.88 мм, mean 0.32 мм |
+| Detector CPU vs GPU f32 (640 IR, 10 runs) | ижил 3 илрүүлэлт (`cup`, `phone`, `laptop`), max confidence diff 1.5e-5; CPU 230 ms / GPU 56.9 ms |
+| Real webcam `/dev/video0` (HP True Vision HD, 640×480@30, 12 s live pipeline, offscreen) | 288 frame, display 28.9 FPS, source 30 FPS, drop 0, GPU detector/depth, fallback 0; линз хаалттай (mean 1.7) тул объект 0 |
+| Real-model UI E2E (`assets/docs/indoor_cup_desk.png`, offscreen) | 3 объект (`cup`, `phone`, `laptop`) `ESTIMATED` + uncertainty, snapshot JSON/PNG бичигдсэн |
+| `python -m build` | sdist + wheel OK |
+| GitHub CI PR #1 (`50030370725`) | Ubuntu 24.04, Windows, Swift-core бүгд **pass** |
+| Frozen PyInstaller desktop | Локал Linux: **UNVERIFIED** (системийн Python 3.12 static, `libpython3.12.so.1.0` байхгүй). GitHub CI Windows job: build + `--self-test` **pass** (run `50030370725`) |
+
+Хурдны хэмжилт (50 frame, 3 warmup, 3 repeat, `scripts/bench_pipeline.py`,
+`assets/docs/indoor_cup_desk.png`; энэ ажиллуулалтын үед систем load average
+~9 байсан — өөр хэрэглэгчийн training process CPU ашиглаж байв):
+
+| Detector | Depth | Detector interval | Detector mean / p95 | Depth mean / p95 | Combined median (3 runs) |
+|---|---|---:|---:|---:|---:|
+| GPU f32 | GPU | 1 | 75.6 / 81.6 ms | 139.3 / 152.4 ms | 5.31 FPS (6.77, 4.97, 5.31) |
+| GPU f32 | GPU | 2 | 31.7 / 74.0 ms | 110.8 / 131.5 ms | 7.35 FPS (6.32, 7.37, 7.35) |
+| CPU | GPU | 1 | 294.2 / 357.7 ms | 123.1 / 136.8 ms | 3.01 FPS (3.01, 2.82, 3.53) |
+
+Өмнөх тайлангийн 7.01 / 8.17 / 4.43 FPS нь өөр ачаалал багатай үеийн
+үр дүн; GPU detector CPU-ээс хурдан гэсэн чанарын дүгнэлт хэвээр. Урт
+хугацааны 30 минут, thermal, DroidCam/iPhone USB, ESP32 ToF, бодит
+reference-тэй метрийн нарийвчлал (G3–G10) энэ орчинд **UNVERIFIED**;
+`MANUAL_CHECKS.md`-ийн 12-р хэсэгт алхам байна.
+
+`experiments/` хэсэг нь хуучин ground-truth цуглуулах урсгал хэвээр:
 
 Хиймэл жишээ `results/synthetic/` дотор тэмдэглэгээтэй гурван график ба алдааны хүснэгт гаргана. Бодит туршилтад JSON агшнаа хадгалаад доорх тушаалаар файл сонгоно. Програм объектын дугаар, байрлуулалтын нэр, шугамаар хэмжсэн зай ба хэмжээг асууна. Хурдны харьцуулалтад дор хаяж 70 кадртай турших бичлэгээ `data/benchmark.mp4` нэрээр байрлуулна.
 
@@ -222,7 +299,10 @@ python -m experiments.evaluate_results
 | `config/` | Үндсэн тохиргоо, камерын дотоод үзүүлэлт |
 | `docs/` | Судалгаа, математик, архитектур, туршилт, нийтлэх заавар |
 | `src/app.py`, `src/cli.py` | Үндсэн програм ба монгол тусламж |
-| `src/calibration/`, `src/geometry/` | Калибровк, проекц, шүүлтүүр |
+| `src/calibration/`, `src/geometry/` | Калибровк, олон цэгийн scale профайл, проекц, чанар/uncertainty, шүүлтүүр |
+| `src/ui/` | PySide6 desktop, calibration wizard, scale dialog, worker, mapping |
+| `scripts/calibrate_scale.py`, `scripts/capture_scale_samples.py` | Олон зайн scale CSV/профайл ба fresh кадр цуглуулалт |
+| `scripts/check_model_parity.py` | CPU/GPU model IO, parity, latency |
 | `src/models/` | Хөрвүүлэлт, загварын гүйцэтгэгч, илрүүлэлт, гүн |
 | `src/sensor/`, `src/viz/` | Цуваа порт, нэгтгэл, дэлгэц |
 | `firmware/`, `hardware/` | Хавтангийн програм ба хэвлэх бэхэлгээ |

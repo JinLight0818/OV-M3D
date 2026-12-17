@@ -1,5 +1,9 @@
 # 640×480 дүрсний ойролцоолол. Өөрийн камерын самбарт хэмжилтээр солино.
+# Энэ нь бодит калибровк БИШ; UI/export үүнийг ESTIMATED гэж тэмдэглэнэ.
 calibrated: false
+model: pinhole_radial_approx
+calibration_id: approx-640x480-fx600
+note: "Ойролцоолсон fallback; калибровкын wizard-аар бодит самбараар солино."
 width: 640
 height: 480
 fx: 600.0

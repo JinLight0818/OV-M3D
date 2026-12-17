@@ -124,3 +124,74 @@ GPU байхгүй эсвэл GPU гаралт NaN/Inf бол OpenVINO авто�
    хэсгийн дарааллаар Detector алхам 3, prompt/seek reset, downscale+undistort,
    IR 320px HUD, 10 минутын thermal шалгалтыг хийнэ. Үр дүнг `MANUAL_CHECKS.md`
    болон энэ тайлангийн UNVERIFIED хэсэгт тэмдэглэнэ.
+
+---
+
+# 2026-12-17 — Хэмжилтийн чанар, калибровк, олон цэгийн scale
+
+Салбар `feat/measurement-quality-calibration`, commits `eb2dac5`, `6c403f8`,
+`b2fcd53` (+ docs commit). Дэлгэрэнгүй төлөвлөгөө/түүхий benchmark:
+`.agent/PLANS.md`.
+
+## Гол өөрчлөлт
+
+1. **Геометр ба чанар.** `measure_object_detailed` нь valid ratio ≥0.5 ба
+   ROI-оос хамаарсан min sample (≥4) шалгаж, MAD/spread ба Jacobian
+   uncertainty-г R/W/H/pair-д тараана. `measure` хүчингүй объектыг
+   `INVALID` + шалтгаантай буцаана. Synthetic exact fixture Python/Swift
+   хоёуланд 1e-9/1e-12 нарийвчлалтай тэнцсэн.
+2. **Олон цэгийн scale.** Train/validation тусдаа; Huber robust scale/affine;
+   validation RMSE ≥5% сайжрал + condition ≤1e6 үед л affine; extrapolation
+   ба usable range; source/resolution/model hash холболт; QSettings/YAML
+   atomic + `.bak`; UI dialog + CLI capture/fit script.
+3. **Camera calibration.** 25% holdout (≥2) view-ээр fit RMS/holdout p95;
+   Qt wizard хавтас/камераас ажиллаж, blur/clip/duplicate татгалзаж, backup
+   restore хийнэ; source/lens metadata mismatch шалгана.
+4. **ToF.** Partial valid zone (status==0), Huber affine + residual/
+   condition, range/seq/duplicate/rollover шалгалт, `max_age_s` stale
+   коэффициент хэрэглэхгүй.
+5. **Pipeline/export/UI.** Ижил frame index-ийн detector cache pairing,
+   `STALE` + `depth_age_frames`, 6 баганатай хүснэгт (`±` uncertainty,
+   төлөв), 3 профайл, JSON/CSV-д unit/IDs/status/uncertainty/model hashes;
+   NaN/Inf → null/blank.
+6. **Swift.** Shared fixture parity test, `MultiPointScaleCalibration`.
+
+## Баталгаажуулалтын үр дүн (2026-12-17)
+
+| Шалгалт | Үр дүн |
+|---|---|
+| `QT_QPA_PLATFORM=offscreen .venv-desktop/bin/python -m pytest -q` | 177 passed |
+| `ruff check src tests scripts hooks` | All checks passed |
+| `swift test` (Linux Swift 6.1.2) | 94 passed, 0 failure |
+| `ov-m3d-desktop --self-test` | ViewTransform/MainWindow/Detector/Depth OK |
+| `python -m build` | sdist + wheel OK |
+| Real webcam 12 s offscreen | 288 frame, display 28.93 FPS, source 30 FPS, drop 0, GPU detector/depth; линз хаалттай → 0 object |
+| Real-model UI E2E sample image | 3 object (`cup`,`phone`,`laptop`) `ESTIMATED`, snapshot JSON/PNG OK |
+| Depth CPU vs GPU | finite 100%, mean abs 2.33 мм, p95 5.78 мм, max 21.8 мм; CPU 519 ms, GPU 116 ms |
+| Depth ONNX vs OpenVINO | mean abs 0.32 мм, max 0.88 мм |
+| Detector CPU vs GPU f32 | ижил 3 detections, max conf diff 1.5e-5; CPU 230 ms, GPU 56.9 ms |
+| Benchmark GPU/GPU int1 median | 5.31 FPS (detector 75.6 ms, depth 139.3 ms; load ~9) |
+| Benchmark GPU/GPU int2 median | 7.35 FPS (detector 31.7 ms, depth 110.8 ms) |
+| Benchmark CPU/GPU int1 median | 3.01 FPS (detector 294.2 ms, depth 123.1 ms) |
+| Frozen PyInstaller | Локал Linux UNVERIFIED (`libpython3.12.so.1.0` байхгүй); Windows CI build + self-test PASS (run 50030370725) |
+| GitHub CI PR #1 | Ubuntu 24.04, Windows, Swift-core бүгд PASS (run 50030370725) |
+
+## Ground-truth accuracy
+
+Бодит reference хэмжилт (тууз/хатуу биет) энэ орчинд хийгдээгүй тул
+G3–G10-ийн MAE/RMSE/p95/Emax/coverage-г зохиохгүй; `UNVERIFIED`. Хэмжсэн
+цорын ганц тоон үнэн зөв байдал нь synthetic fixture, calibration
+reprojection (fit RMS ≤0.5 px, holdout p95 ≤1 px), model parity болон
+model/geometry regression тестүүд. UI/export нь бодит калибровк/профайлгүй
+үед `ESTIMATED` гэж зөв тэмдэглэдэг.
+
+## UNVERIFIED жагсаалт
+
+- Бодит камерын самбарын калибровк, олон зайн бодит reference туршилт.
+- ESP32 VL53L1X/VL53L5CX физик мэдрэгч, firmware compile/flash.
+- DroidCam/iPhone USB: `192.168.0.128/24` сүлжээнд өмнөх IP хариу өгсөнгүй,
+  Apple USB төхөөрөмж алга, `iproxy`/`idevice_id` суугаагүй, `usbmuxd` inactive.
+- 30 минут тасралтгүй ажиллагаа, thermal, source switch 20×, iPhone app
+  compile/device.
+- Frozen PyInstaller package (static system Python).
+- PyTorch HF checkpoint vs OpenVINO parity (HF cache хоосон, татах шаардлагатай).

@@ -131,9 +131,19 @@ def test_grid_recovers_affine_fit_and_rejects_bad_frame():
     packet = Packet("VL53L5CX", 1, 1000, tuple(distances), (0,) * 64, 11)
     assert fusion.update(depth, packet, CAMERA)
     assert (fusion.scale, fusion.shift) == pytest.approx((1.2, 0.15))
+    # Нэг бүсийн status хүчингүй бол бусад 63 хүчинтэй бүсээр үргэлжлүүлнэ.
     damaged = replace(packet, seq=2, status=(0,) * 63 + (255,))
-    assert not fusion.update(depth, damaged, CAMERA)
-    assert not fusion.update(np.ones_like(depth), replace(packet, seq=3), CAMERA)
+    assert fusion.update(depth, damaged, CAMERA)
+    assert fusion.valid_zones == 63 and fusion.total_zones == 64
+    assert (fusion.scale, fusion.shift) == pytest.approx((1.2, 0.15))
+    # Хүчинтэй бүс хангалтгүй бол татгалзана.
+    too_few = replace(packet, seq=3, status=(0,) * 5 + (255,) * 59)
+    assert not fusion.update(depth, too_few, CAMERA)
+    assert "хүрэлцэхгүй" in fusion.last_reject_reason
+    # Хуучин/давхардсан seq татгалзана.
+    assert not fusion.update(depth, replace(packet, seq=1), CAMERA)
+    assert not fusion.update(depth, replace(packet, seq=2), CAMERA)
+    assert not fusion.update(np.ones_like(depth), replace(packet, seq=4), CAMERA)
     assert (fusion.scale, fusion.shift) == pytest.approx((1.2, 0.15))
     assert np.isnan(fusion.apply(depth)[0, 0])
 
@@ -156,3 +166,58 @@ def test_reader_without_hardware():
     reader = SerialReader(port="/эх-үүсвэргүй/мэдрэгч").start()
     reader.close()
     assert reader.latest() is None
+
+
+def test_tof_coefficient_age_and_stale_apply():
+    fusion = ToFFusion(max_age_s=1.0)
+    depth = np.full((100, 100), 3.0)
+    depth[50, 50] = 1.0
+    packet = Packet("VL53L1X", 1, 500, (2000,), (0,), 10)
+    assert fusion.update(depth, packet, CAMERA, now=100.0)
+    assert fusion.scale == pytest.approx(2.0)
+    assert fusion.coefficient_age_s(now=100.4) == pytest.approx(0.4)
+    assert not fusion.is_stale(now=100.9)
+    assert fusion.is_stale(now=102.0)
+    # Хуучирсан коэффициентийг хэрэглэхгүй: raw гүн буцна.
+    np.testing.assert_allclose(fusion.apply(depth, now=102.0)[20, 20], 3.0)
+    np.testing.assert_allclose(fusion.apply(depth, now=100.5)[20, 20], 6.0)
+    np.testing.assert_allclose(
+        fusion.apply(depth, now=102.0, allow_stale=True)[20, 20], 6.0)
+    fusion.reset()
+    assert not fusion.calibrated
+    np.testing.assert_allclose(fusion.apply(depth, now=102.0)[20, 20], 3.0)
+
+
+def test_tof_huber_rejects_single_outlier_zone():
+    fusion = ToFFusion()
+    depth = np.zeros((100, 100))
+    slopes = ((np.arange(8) + .5) / 4 - 1) * math.tan(math.pi / 8)
+    distances = []
+    for row, ry in enumerate(slopes):
+        for col, rx in enumerate(slopes):
+            v = round(50 + 120 * ry)
+            u = round(50 + 100 * rx)
+            z = 1 + (8 * row + col) / 100
+            depth[v, u] = z
+            mm = 1000 * (1.2 * z + 0.15)
+            if row == 0 and col == 0:
+                mm += 900.0  # нэг бүсийн outlier
+            distances.append(round(mm))
+    packet = Packet("VL53L5CX", 1, 1000, tuple(distances), (0,) * 64, 11)
+    assert fusion.update(depth, packet, CAMERA)
+    assert fusion.scale == pytest.approx(1.2, abs=0.03)
+    assert fusion.shift == pytest.approx(0.15, abs=0.04)
+    assert fusion.residual_rms_m < 0.05
+    assert fusion.condition_number < 100
+
+
+def test_tof_rejects_bad_constructor_and_range():
+    with pytest.raises(ValueError):
+        ToFFusion(max_age_s=0)
+    with pytest.raises(ValueError):
+        ToFFusion(min_range_m=2.0, max_range_m=1.0)
+    fusion = ToFFusion(min_range_m=0.1, max_range_m=2.0)
+    depth = np.full((100, 100), 3.0)
+    packet = Packet("VL53L1X", 1, 500, (3500,), (0,), 10)
+    assert not fusion.update(depth, packet, CAMERA)
+    assert "мужаас" in fusion.last_reject_reason

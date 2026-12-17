@@ -5,12 +5,14 @@ import logging
 import os
 import sys
 import time
+from collections import OrderedDict
 from dataclasses import replace
 from datetime import datetime
 from hashlib import sha256
 from math import atan, degrees
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 import numpy as np
 import yaml
@@ -40,13 +42,23 @@ from PySide6.QtWidgets import (
 )
 
 from src.app import measure
+from src.calibration.scale_calibration import (
+    ScaleProfile,
+    profile_compatibility,
+    relative_uncertainty,
+)
 from src.diagnostics.timing import TimingSeries
 from src.geometry.spatial_3d import (
-    Intrinsics as GeometryIntrinsics,
+    STATUS_ESTIMATED,
+    STATUS_INVALID,
+    STATUS_STALE,
+    STATUS_VALIDATED,
+    TrackSmoother,
+    measure_object_detailed,
+    sample_point_depth,
 )
 from src.geometry.spatial_3d import (
-    TrackSmoother,
-    sample_point_depth,
+    Intrinsics as GeometryIntrinsics,
 )
 from src.media.devices import list_video_devices
 from src.media.exporter import (
@@ -68,8 +80,10 @@ from src.media.media_source import (
     resolve_intrinsics,
 )
 from src.models.depth_estimator import relative_focal_scale
+from src.ui.calibration_wizard import CalibrationWizard
 from src.ui.controls import ControlsPanel
 from src.ui.mapping import ViewTransform
+from src.ui.scale_dialog import MultiPointScaleDialog
 from src.ui.viewport import Viewport
 from src.ui.worker import (
     CaptureWorker,
@@ -127,6 +141,15 @@ class MainWindow(QMainWindow):
                 self.depth_config.setdefault("cache_dir", str(cache_dir))
         self._default_depth_scale = float(self.depth_config.get("depth_scale", 1.0))
         self.depth_scale = self._default_depth_scale
+        self._depth_shift = 0.0
+        self.scale_profile = None
+        self._profile_validated = False
+        self._profile_uncertainty = 0.0
+        self._measured_objects = []
+        self._measured_pairs = []
+        self._detection_cache = OrderedDict()
+        self._session_id = uuid4().hex[:12]
+        self._calibration_path = DEFAULT_CALIBRATION
         self.depth_config["depth_scale"] = 1.0
         self.sampling = dict(config.get("sampling", {"fraction": 0.38, "percentile": 30}))
         self.smoothing_config = dict(config.get("smoothing",
@@ -288,6 +311,9 @@ class MainWindow(QMainWindow):
         c.depth_model_applied.connect(self._on_depth_model)
         c.depth_scale_changed.connect(self._on_depth_scale)
         c.distance_calibration_requested.connect(self._calibrate_known_distance)
+        c.multi_point_calibration_requested.connect(self._open_multi_point_calibration)
+        c.calibration_wizard_requested.connect(self._open_calibration_wizard)
+        c.profile_preset_changed.connect(self._apply_profile_preset)
         c.hfov_applied.connect(self._on_hfov)
         c.depth_range_changed.connect(self._on_depth_range)
         c.intrinsics_applied.connect(self._on_intrinsics)
@@ -637,6 +663,9 @@ class MainWindow(QMainWindow):
         self._analysis_pending = set()
         self.objects = []
         self.pairs = []
+        self._measured_objects = []
+        self._measured_pairs = []
+        self._detection_cache.clear()
         self.selected_track_id = None
         self.smoother.reset()
 
@@ -689,6 +718,7 @@ class MainWindow(QMainWindow):
         self._load_profile(width, height)
         if job.frame.discontinuity:
             self.smoother.reset()
+            self._detection_cache.clear()
             # The detector/depth mailbox holds only the newest frame, so a
             # discontinuity can be overwritten before it is dispatched.
             for worker in (self.detector, self.depth):
@@ -732,6 +762,11 @@ class MainWindow(QMainWindow):
         self._sync_analysis_generation(result.generation)
         self.raw_detections = list(result.detections)
         self.detection_frame_index = result.job.frame.index
+        # Depth нь detector-оос удаан байж болох тул ижил frame-ийн илрүүлэлтийг
+        # хязгаарлагдмал cache-д хадгалж, depth ирэхэд яг тэр кадрын хослолыг олно.
+        self._detection_cache[self.detection_frame_index] = tuple(self.raw_detections)
+        while len(self._detection_cache) > 32:
+            self._detection_cache.popitem(last=False)
         self._detector_ms = result.latency_ms
         self._timing_series["detector"].add(result.latency_ms)
         if getattr(result, "ran_detection", True):
@@ -878,6 +913,27 @@ class MainWindow(QMainWindow):
         self.intrinsics_locked = False
         self.intrinsics = self.k = None
         self.depth_scale = self._profile_number("depth_scale", self._default_depth_scale, 0.1, 10.0)
+        self._depth_shift = 0.0
+        self.scale_profile = None
+        self._profile_validated = False
+        self._profile_uncertainty = 0.0
+        stored_profile = self.settings.value(f"{self._profile_key}/scale_profile")
+        if stored_profile:
+            try:
+                candidate = ScaleProfile.from_dict(json.loads(str(stored_profile)))
+            except (ValueError, TypeError, json.JSONDecodeError):
+                candidate = None
+            if candidate is not None:
+                model_hash = self._depth_model_hash()
+                compatible, _reason = profile_compatibility(
+                    candidate, source=self.source_ref or None,
+                    resolution=f"{width}x{height}", model_hash=model_hash)
+                if compatible:
+                    self.scale_profile = candidate
+                    self.depth_scale = candidate.scale
+                    self._depth_shift = candidate.shift_m
+                    self._profile_validated = bool(candidate.validated)
+                    self._profile_uncertainty = relative_uncertainty(candidate)
         self._profile_hfov = self._profile_number("hfov", None, 1.0, 179.0)
         self.controls.set_depth_scale(self.depth_scale)
 
@@ -901,7 +957,8 @@ class MainWindow(QMainWindow):
         if use_calibration:
             try:
                 resolved = resolve_intrinsics(
-                    self.calibration, width, height, allow_fallback=False)
+                    self.calibration, width, height, allow_fallback=False,
+                    source_id=self.source_ref or None)
             except IntrinsicsError as exc:
                 self._on_status(f"{exc} 60° харах өнцгөөр тооцлоо.")
             else:
@@ -1038,7 +1095,14 @@ class MainWindow(QMainWindow):
 
     def _on_depth_scale(self, value):
         self.depth_scale = float(value)
+        self._depth_shift = 0.0
+        self.scale_profile = None
+        self._profile_validated = False
+        self._profile_uncertainty = 0.0
         self._save_profile_number("depth_scale", self.depth_scale)
+        if self._profile_key is not None:
+            self.settings.remove(f"{self._profile_key}/scale_profile")
+            self.settings.sync()
         self.controls.set_depth_scale(self.depth_scale)
         self.viewport.clear_ruler()
         self._refresh_measurements(reset_smoother=True)
@@ -1116,15 +1180,36 @@ class MainWindow(QMainWindow):
         self.viewport.set_mode(mode)
 
     # ---- measurements ---------------------------------------------------
-    def _effective_depth(self, raw_depth, scale=None):
+    def _effective_depth(self, raw_depth, scale=None, shift=None):
+        """raw → focal/model correction → profile (a·z+b) → valid mask дарааллаар."""
         if raw_depth is None or self.k is None:
             return None
         if scale is None:
             scale = self.depth_scale
+        if shift is None:
+            shift = self._depth_shift
         focal = relative_focal_scale(self.depth_config, self.k.fx, raw_depth.shape[1])
-        depth = np.asarray(raw_depth, dtype=np.float32) * (focal * scale)
-        depth[~np.isfinite(depth) | (depth <= 0)] = np.nan
+        base = np.asarray(raw_depth, dtype=np.float64) * focal
+        depth = base * float(scale) + float(shift)
+        depth = depth.astype(np.float32)
+        depth[~np.isfinite(depth) | (depth <= 0) | ~np.isfinite(base) | (base <= 0)] = np.nan
         return depth
+
+    def _depth_model_hash(self):
+        worker = self.depth
+        estimator = getattr(worker, "depth", None)
+        metadata = getattr(estimator, "metadata", None)
+        if isinstance(metadata, dict):
+            return metadata.get("model_hash")
+        return None
+
+    def _depth_model_id(self):
+        worker = self.depth
+        estimator = getattr(worker, "depth", None)
+        metadata = getattr(estimator, "metadata", None)
+        if isinstance(metadata, dict):
+            return metadata.get("model_id", "")
+        return str(self.depth_config.get("hf_model") or self.depth_config.get("ir_path", ""))
 
     @staticmethod
     def _detection_objects(detections, minimum_confidence=0.0):
@@ -1160,6 +1245,8 @@ class MainWindow(QMainWindow):
                 self.raw_detections, self.confidence
             )
             self.pairs = []
+            self._measured_objects = []
+            self._measured_pairs = []
             self._pair_result = None
             self._paired_index = None
             self._measure_ms = 0.0
@@ -1171,27 +1258,45 @@ class MainWindow(QMainWindow):
             self.controls.set_objects(self.objects)
             if self.selected_track_id is not None:
                 self.controls.select_object(self.selected_track_id)
-            self.controls.distance_calibration_button.setEnabled(False)
+            self.controls.set_calibration_available(False)
             self._update_performance_hud()
             return
         paired_index = self._pair_result[0] if self._pair_result is not None else None
-        new_pair = (self.depth_frame_index is not None
-                    and self.depth_frame_index == self.detection_frame_index
-                    and self.depth_frame_index != paired_index)
-        if new_pair:
-            paired_index = self.depth_frame_index
-            self._pair_result = (paired_index, self.raw_depth, self.raw_detections)
+        new_pair = False
+        if (self.depth_frame_index is not None and self.raw_depth is not None
+                and self.depth_frame_index != paired_index):
+            cached_detections = self._detection_cache.get(self.depth_frame_index)
+            if cached_detections is not None:
+                paired_index = self.depth_frame_index
+                self._pair_result = (paired_index, self.raw_depth, cached_detections)
+                new_pair = True
         self._measure_ms = 0.0
         if self._pair_result is not None and self.k is not None and (new_pair or reset_smoother):
             started = time.perf_counter()
             _, raw_depth, detections = self._pair_result
             depth = self._effective_depth(raw_depth)
             detections = [d for d in detections if float(d.confidence) >= self.confidence]
-            self.objects, self.pairs = measure(
-                detections, depth, self.k, self.smoother, self.sampling)
+            age = (max(0, self.current_frame_index - paired_index)
+                   if paired_index is not None else None)
+            self._measured_objects, self._measured_pairs = measure(
+                detections, depth, self.k, self.smoother, self.sampling,
+                calibrated=bool(self.intrinsics.calibrated) if self.intrinsics else False,
+                profile_validated=self._profile_validated,
+                relative_uncertainty=self._profile_uncertainty,
+                depth_age_frames=age,
+                source=self._depth_device or "monocular_depth")
             self._measure_ms = (time.perf_counter() - started) * 1000.0
             self._timing_series["measure"].add(self._measure_ms)
         self._paired_index = paired_index
+        age = (max(0, self.current_frame_index - paired_index)
+               if paired_index is not None and self.current_frame_index >= 0 else None)
+        self.objects = self._with_staleness(self._measured_objects, age)
+        self.pairs = [dict(pair) for pair in self._measured_pairs]
+        if age is not None and age > 0:
+            for pair in self.pairs:
+                pair["depth_age_frames"] = age
+                if pair.get("status") in (STATUS_VALIDATED, STATUS_ESTIMATED):
+                    pair["status"] = STATUS_STALE
         live = {obj["track_id"] for obj in self.objects}
         if self.selected_track_id not in live:
             self.selected_track_id = None
@@ -1202,8 +1307,25 @@ class MainWindow(QMainWindow):
         self.controls.set_objects(self.objects)
         if self.selected_track_id is not None:
             self.controls.select_object(self.selected_track_id)
-        self.controls.distance_calibration_button.setEnabled(self._depth_job is not None)
+        self.controls.set_calibration_available(self._depth_job is not None)
         self._update_performance_hud()
+
+    @staticmethod
+    def _with_staleness(objects, age):
+        result = []
+        for obj in objects:
+            item = dict(obj)
+            item["depth_age_frames"] = age
+            stale = age is not None and age > 0
+            item["stale"] = bool(stale and item.get("valid", False))
+            if stale and item.get("status") in (STATUS_VALIDATED, STATUS_ESTIMATED):
+                base_reason = str(item.get("reason", "") or "")
+                item["status"] = STATUS_STALE
+                item["reason"] = (
+                    f"Гүн {age} кадрын өмнөх үр дүн" +
+                    (f" · {base_reason}" if base_reason else ""))
+            result.append(item)
+        return result
 
     def _update_scene(self):
         frame, index, depth = self.current_frame, self.current_frame_index, None
@@ -1309,6 +1431,119 @@ class MainWindow(QMainWindow):
         self.viewport.set_selected_object(self.selected_track_id)
         self.controls.select_object(self.selected_track_id)
 
+    # ---- calibration & profiles ----------------------------------------
+    def _apply_profile_preset(self, key):
+        values = self.controls.profile_preset_values(key)
+        if values is None:
+            return
+        detector_interval, depth_interval, downscale = values
+        self.controls.set_profile_preset(key)
+        self.controls.set_detector_interval(detector_interval)
+        self.controls.set_depth_interval(depth_interval)
+        self.controls.set_detector_downscale(downscale)
+        self._on_detector_interval(detector_interval)
+        self._on_depth_interval(depth_interval)
+        self._on_detector_downscale(downscale)
+        title = self.controls.profile_combo.currentText()
+        self._on_status(
+            f"Профайл «{title}»: detector {detector_interval}, гүн {depth_interval}, "
+            f"жижигрүүлэлт {downscale:.2f}×")
+
+    def _open_calibration_wizard(self):
+        default_camera = self.controls.camera_index()
+        dialog = CalibrationWizard(
+            self, output_path=self._calibration_path,
+            default_camera=max(0, int(default_camera)))
+        dialog.calibration_saved.connect(self._on_calibration_saved)
+        dialog.exec()
+
+    def _on_calibration_saved(self, settings, path):
+        if not isinstance(settings, dict):
+            return
+        self.calibration = settings
+        self._calibration_path = Path(path)
+        self.intrinsics_locked = False
+        if self.capture is not None:
+            try:
+                self.capture.source.set_calibration(settings)
+            except (AttributeError, ValueError):
+                pass
+        if self.current_frame is not None:
+            height, width = self.current_frame.shape[:2]
+            self._resolve_for_frame(width, height, self.source_kind or "camera",
+                                    self.is_stream)
+            self.smoother.reset()
+            self._refresh_measurements(reset_smoother=True)
+        self._on_status(f"Калибровк хэрэглэгдлээ: {self._calibration_path}")
+
+    def _scale_sample_provider(self):
+        if self.raw_depth is None or self.k is None:
+            return None
+        height, width = self.raw_depth.shape
+        focal = relative_focal_scale(self.depth_config, self.k.fx, width)
+        base = np.asarray(self.raw_depth, dtype=np.float64) * focal
+        box = [width * 0.35, height * 0.35, width * 0.65, height * 0.65]
+        detailed = measure_object_detailed(
+            base, box, self.k, fraction=1.0, percentile=50,
+            min_valid_ratio=0.5)
+        if detailed is None:
+            return None
+        measurement, quality = detailed
+        return {
+            "raw_m": measurement.z,
+            "valid_ratio": quality.valid_ratio,
+            "sample_count": quality.sample_count,
+            "frame_index": self.depth_frame_index,
+        }
+
+    def _open_multi_point_calibration(self):
+        if self.raw_depth is None or self.k is None:
+            self._on_status("Олон цэгийн калибровк хийхэд гүн бэлэн байх шаардлагатай.")
+            return
+        height, width = self.raw_depth.shape
+        metadata = {
+            "source": self.source_ref,
+            "resolution": f"{width}x{height}",
+            "model_id": self._depth_model_id(),
+            "model_hash": self._depth_model_hash() or "",
+        }
+        dialog = MultiPointScaleDialog(
+            self, sample_provider=self._scale_sample_provider, metadata=metadata)
+        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.profile is not None:
+            self._apply_scale_profile(dialog.profile)
+
+    def _apply_scale_profile(self, profile: ScaleProfile):
+        if self.current_frame is not None:
+            height, width = self.current_frame.shape[:2]
+            resolution = f"{width}x{height}"
+        else:
+            resolution = None
+        compatible, reason = profile_compatibility(
+            profile, source=self.source_ref or None, resolution=resolution,
+            model_hash=self._depth_model_hash())
+        if not compatible:
+            self._on_status(f"Scale профайл тохирохгүй: {reason}")
+            return False
+        self.scale_profile = profile
+        self.depth_scale = float(profile.scale)
+        self._depth_shift = float(profile.shift_m)
+        self._profile_validated = bool(profile.validated)
+        self._profile_uncertainty = relative_uncertainty(profile)
+        self.controls.set_depth_scale(self.depth_scale)
+        if self._profile_key is not None:
+            self._save_profile_number("depth_scale", self.depth_scale)
+            self.settings.setValue(
+                f"{self._profile_key}/scale_profile",
+                json.dumps(profile.to_dict(), ensure_ascii=False))
+            self.settings.sync()
+        self.viewport.clear_ruler()
+        self._refresh_measurements(reset_smoother=True)
+        self._on_status(
+            f"Scale профайл: a={profile.scale:.5f}, b={profile.shift_m * 1000:.2f} мм, "
+            f"validation RMSE {float(profile.validation.get('rmse_m', 0)) * 1000:.1f} мм · "
+            f"{'VALIDATED' if profile.validated else 'ESTIMATED'}")
+        return True
+
     # ---- export ---------------------------------------------------------
     def _snapshot_record(self):
         if self.current_frame is not None:
@@ -1318,22 +1553,56 @@ class MainWindow(QMainWindow):
         else:
             width, height = 0, 0
         prompts = tuple(self.detector_config.get("prompts", ()))
-        index = (self.depth_frame_index if self._depth_job is not None
-                 else self.current_frame_index)
-        has_pair = self._pair_result is not None and self._pair_result[0] == index
+        paired = self._pair_result[0] if self._pair_result is not None else None
+        index = paired if paired is not None else self.current_frame_index
+        has_pair = paired is not None and (
+            self._depth_job is None or paired == self.depth_frame_index)
+        age = (max(0, self.current_frame_index - paired)
+               if paired is not None and self.current_frame_index >= 0 else None)
+        objects = self._with_staleness(self._measured_objects, age) if has_pair else []
+        statuses = {str(obj.get("status", "")) for obj in objects}
+        if not objects:
+            measurement_status = STATUS_INVALID if self.current_frame is not None else ""
+        elif STATUS_STALE in statuses:
+            measurement_status = STATUS_STALE
+        elif STATUS_INVALID in statuses:
+            measurement_status = STATUS_INVALID
+        elif STATUS_VALIDATED in statuses:
+            measurement_status = STATUS_VALIDATED
+        else:
+            measurement_status = STATUS_ESTIMATED
+        detector_estimator = getattr(self.detector, "detector", None)
+        detector_metadata = getattr(detector_estimator, "metadata", None)
+        model_hashes = {
+            "depth": self._depth_model_hash(),
+            "detector": (detector_metadata.get("model_hash")
+                         if isinstance(detector_metadata, dict) else None),
+        }
+        calibration_id = ""
+        if isinstance(self.calibration, dict):
+            calibration_id = str(self.calibration.get("calibration_id", ""))
         return build_snapshot_record(
             source=self.source_ref, mode="mono",
             frame_index=index,
-            objects=self.objects if has_pair else (), pairs=self.pairs if has_pair else (),
+            objects=objects,
+            pairs=self.pairs if has_pair else (),
             ruler_measurements=self.viewport.ruler_measurements,
             intrinsics=self.intrinsics, image_size=(width, height),
             prompts=prompts, depth_device=self._depth_device,
-            detector_device=getattr(getattr(self.detector, "detector", None),
-                                    "device_label", "CPU"),
+            detector_device=getattr(detector_estimator, "device_label", "CPU"),
             depth_frame_index=self.depth_frame_index,
+            detector_frame_index=self.detection_frame_index,
             calibrated=bool(self.intrinsics.calibrated) if self.intrinsics else False,
+            calibration_id=calibration_id,
+            profile_id=(self.scale_profile.calibration_id
+                        if self.scale_profile is not None else ""),
+            model_hashes=model_hashes,
+            depth_age_frames=age,
+            measurement_status=measurement_status,
+            source_id=self.source_ref,
+            session_id=self._session_id,
             depth_every_n_frames=int(self.depth_config.get("depth_every_n_frames", 2)),
-            scale=self.depth_scale, shift_m=0.0,
+            scale=self.depth_scale, shift_m=self._depth_shift,
         )
 
     def _export_stem(self, prefix):
@@ -1548,7 +1817,9 @@ def _self_test_models(config):
 
     detector_path = ROOT / config["detector"]["ir_path"]
     synthetic = not detector_path.is_file()
-    with TemporaryDirectory(prefix="ov-m3d-self-test-") as tmp:
+    # Windows дээр OpenVINO compiled model файлын бариулыг түр зуурын хавтас
+    # устгахаас өмнө гаргаж амжихгүй байж болзошгүй тул cleanup алдааг үл хэрэгсэнэ.
+    with TemporaryDirectory(prefix="ov-m3d-self-test-", ignore_cleanup_errors=True) as tmp:
         detector_config = {**config["detector"], "backend": "openvino", "device": "CPU",
                            "dynamic_fallback": False}
         if synthetic:

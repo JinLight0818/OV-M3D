@@ -29,6 +29,11 @@ STREAM_PRESETS = (
     ("custom", "Custom", ""),
 )
 DETECTOR_DOWNSCALES = (("1.0×", 1.0), ("0.75×", 0.75), ("0.5×", 0.5))
+PROFILE_PRESETS = (
+    ("balanced", "Тэнцвэртэй", 1, 4, 1.0),
+    ("fast", "Хурдан таних", 2, 6, 0.75),
+    ("accurate", "Нарийвчлалтай хэмжих", 1, 1, 1.0),
+)
 
 
 def _spin(minimum, maximum, value, step=0.1, decimals=2, suffix=""):
@@ -63,6 +68,9 @@ class ControlsPanel(QWidget):
     depth_model_applied = Signal(str)
     depth_scale_changed = Signal(float)
     distance_calibration_requested = Signal()
+    multi_point_calibration_requested = Signal()
+    calibration_wizard_requested = Signal()
+    profile_preset_changed = Signal(str)
     hfov_applied = Signal(float)
     depth_range_changed = Signal(float, float)
     intrinsics_applied = Signal(float, float, float, float)
@@ -247,6 +255,9 @@ class ControlsPanel(QWidget):
         self.distance_calibration_button = QPushButton("Мэдэгдэж буй зайгаар калибрлах…")
         self.distance_calibration_button.setEnabled(False)
         form.addRow(self.distance_calibration_button)
+        self.multi_point_calibration_button = QPushButton("Олон цэгийн scale калибровк…")
+        self.multi_point_calibration_button.setEnabled(False)
+        form.addRow(self.multi_point_calibration_button)
         self.depth_min_spin = _spin(0.05, 20.0, 0.3, 0.1, suffix=" м")
         self.depth_max_spin = _spin(0.1, 20.0, 4.0, 0.1, suffix=" м")
         range_row = QHBoxLayout()
@@ -260,6 +271,8 @@ class ControlsPanel(QWidget):
             lambda: self.depth_model_applied.emit(self.depth_path_edit.text().strip()))
         self.depth_scale_spin.valueChanged.connect(self.depth_scale_changed.emit)
         self.distance_calibration_button.clicked.connect(self.distance_calibration_requested.emit)
+        self.multi_point_calibration_button.clicked.connect(
+            self.multi_point_calibration_requested.emit)
         self.depth_min_spin.valueChanged.connect(self._emit_depth_range)
         self.depth_max_spin.valueChanged.connect(self._emit_depth_range)
         return group
@@ -293,6 +306,10 @@ class ControlsPanel(QWidget):
         form.addRow(row)
         self.intrinsics_lock_checkbox = QCheckBox("Гараар түгжих")
         form.addRow(self.intrinsics_lock_checkbox)
+        self.calibration_wizard_button = QPushButton("Калибровк wizard…")
+        form.addRow(self.calibration_wizard_button)
+        self.calibration_wizard_button.clicked.connect(
+            self.calibration_wizard_requested.emit)
         self.intrinsics_apply_button.clicked.connect(
             lambda: self.intrinsics_applied.emit(
                 self.fx_spin.value(), self.fy_spin.value(),
@@ -334,9 +351,9 @@ class ControlsPanel(QWidget):
         row.addWidget(self.ruler_undo_button)
         row.addWidget(self.ruler_clear_button)
         layout.addLayout(row)
-        self.objects_table = QTableWidget(0, 5)
+        self.objects_table = QTableWidget(0, 6)
         self.objects_table.setHorizontalHeaderLabels(
-            ("#", "Объект", "Зай (м)", "Өргөн", "Өндөр"))
+            ("#", "Объект", "Зай (м)", "Өргөн", "Өндөр", "Төлөв"))
         self.objects_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.objects_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.objects_table.setMaximumHeight(150)
@@ -382,6 +399,16 @@ class ControlsPanel(QWidget):
         group = QGroupBox("Гүйцэтгэл")
         layout = QVBoxLayout(group)
         form = QFormLayout()
+        self.profile_combo = QComboBox()
+        for key, title, _detector, _depth, _scale in PROFILE_PRESETS:
+            self.profile_combo.addItem(title, key)
+        self.profile_combo.setToolTip(
+            "Detector/depth алхам ба нарийвчлалын тэнцвэр. Accurate нь кадр бүрт "
+            "detector ба depth ажиллуулна.")
+        form.addRow("Профайл", self.profile_combo)
+        self.profile_combo.currentIndexChanged.connect(
+            lambda _index: self.profile_preset_changed.emit(
+                str(self.profile_combo.currentData())))
         self.depth_interval_spin = QSpinBox()
         self.depth_interval_spin.setRange(1, 10)
         self.depth_interval_spin.setValue(4)
@@ -632,6 +659,25 @@ class ControlsPanel(QWidget):
         self.measurement_mode_combo.setCurrentText(mode)
         self.measurement_mode_combo.blockSignals(False)
 
+    def set_profile_preset(self, key):
+        for index in range(self.profile_combo.count()):
+            if self.profile_combo.itemData(index) == key:
+                self.profile_combo.blockSignals(True)
+                self.profile_combo.setCurrentIndex(index)
+                self.profile_combo.blockSignals(False)
+                return True
+        return False
+
+    def profile_preset_values(self, key):
+        for item_key, _title, detector, depth, downscale in PROFILE_PRESETS:
+            if item_key == key:
+                return detector, depth, downscale
+        return None
+
+    def set_calibration_available(self, available):
+        self.multi_point_calibration_button.setEnabled(bool(available))
+        self.distance_calibration_button.setEnabled(bool(available))
+
     def set_alpha(self, alpha):
         self.alpha_slider.blockSignals(True)
         self.alpha_slider.setValue(int(alpha))
@@ -652,21 +698,44 @@ class ControlsPanel(QWidget):
         selected = self._selected_track_id
         self.objects_table.blockSignals(True)
         self.objects_table.setRowCount(0)
+        status_names = {
+            "VALIDATED": "✓ баталгаажсан",
+            "ESTIMATED": "≈ тооцоолсон",
+            "STALE": "хуучирсан",
+            "INVALID": "хүчингүй",
+            "UNVERIFIED": "шалгаагүй",
+        }
         for obj in objects:
             row = self.objects_table.rowCount()
             self.objects_table.insertRow(row)
             predicted = bool(obj.get("predicted", False))
+            distance = obj.get("distance_m")
+            if distance is not None and obj.get("uncertainty_m") is not None:
+                distance_text = f"{distance:.2f} ±{obj['uncertainty_m']:.2f}"
+            elif distance is not None:
+                distance_text = f"{distance:.2f}"
+            else:
+                distance_text = "—"
+            status = str(obj.get("status", ""))
+            status_text = status_names.get(status, status or "—")
+            if obj.get("stale"):
+                age = obj.get("depth_age_frames")
+                status_text = f"хуучирсан ({age} кадр)" if age is not None else "хуучирсан"
             values = (
                 f"{obj['track_id']} (P)" if predicted else obj["track_id"],
                 f"{obj['label']} · таамаглал" if predicted else obj["label"],
-                "—" if obj.get("distance_m") is None else f"{obj['distance_m']:.2f}",
+                distance_text,
                 "—" if obj.get("width_cm") is None else f"{obj['width_cm']:.1f}",
                 "—" if obj.get("height_cm") is None else f"{obj['height_cm']:.1f}",
+                status_text,
             )
+            reason = str(obj.get("reason", "") or "")
             for column, value in enumerate(values):
                 item = QTableWidgetItem(str(value))
                 if column == 0:
                     item.setData(Qt.UserRole, int(obj["track_id"]))
+                if reason:
+                    item.setToolTip(reason)
                 self.objects_table.setItem(row, column, item)
         self.objects_table.blockSignals(False)
         if selected is not None:

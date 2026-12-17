@@ -80,7 +80,9 @@ def _fallback_intrinsics(width: int, height: int, hfov_deg: float) -> CameraIntr
 def resolve_intrinsics(calibration, width: int, height: int, *,
                        apply_calibration: bool = True,
                        hfov_deg: float = DEFAULT_HFOV_DEG,
-                       allow_fallback: bool = True) -> CameraIntrinsics:
+                       allow_fallback: bool = True,
+                       source_id: str | None = None,
+                       lens: str | None = None) -> CameraIntrinsics:
     """Калибровкиг кадрын хэмжээнд тохируулна; таарахгүй бол FOV сонгоно.
 
     Калибровкин aspect ratio кадртай таарвал fx, fy, cx, cy-г нэг жигд
@@ -129,6 +131,13 @@ def resolve_intrinsics(calibration, width: int, height: int, *,
     if len(distortion) not in (0, 4, 5, 8, 12, 14):
         return unavailable("Калибровкын гажилтын коэффициентийн тоо буруу байна.")
 
+    # Profile нь source/lens-д холбогдсон бол өөр төхөөрөмж/линз дээр хэрэглэхгүй.
+    for name, actual, key in (("source", source_id, "source_id"),
+                              ("lens", lens, "lens")):
+        expected = calibration.get(key)
+        if expected and actual is not None and str(expected) != str(actual):
+            return unavailable(
+                f"Калибровкын {name} таарахгүй ({actual} != {expected}).")
     target_aspect = width / height
     calibrated_aspect = calibrated_width / calibrated_height
     if abs(target_aspect - calibrated_aspect) / calibrated_aspect > ASPECT_TOLERANCE:
