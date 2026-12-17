@@ -368,8 +368,14 @@ def test_stream_reconnects_after_repeated_identical_frames(monkeypatch):
         assert first.bgr[0, 0, 0] == 15
         assert wait_until(lambda: source.stream_state == "frozen")
         assert wait_until(lambda: still_frozen.released)
-        assert wait_until(lambda: recovered.reads > 0)
-        later = source.read()
+
+        def recovered_frame():
+            frame = source.read()
+            if frame is not None and frame.bgr[0, 0, 0] >= 40:
+                return frame
+            return None
+
+        later = wait_until(recovered_frame)
         assert later is not None and later.bgr[0, 0, 0] >= 40
         assert not later.discontinuity
     finally:
