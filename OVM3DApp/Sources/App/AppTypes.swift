@@ -84,7 +84,6 @@ struct FrameUpdate {
 
 enum CalibrationPurpose: Equatable {
     case monocularTape
-    case lidarVerification
 }
 
 struct CalibrationPrompt: Identifiable {

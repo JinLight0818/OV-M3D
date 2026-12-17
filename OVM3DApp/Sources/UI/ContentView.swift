@@ -128,8 +128,8 @@ struct ContentView: View {
             if let frame = model.frame {
                 HStack(spacing: 6) {
                     chip(
-                        text: frame.depthSource == .lidar ? "LiDAR" : "Монокуляр",
-                        color: frame.depthSource == .lidar ? .green : .orange
+                        text: "RGB · Монокуляр",
+                        color: .green
                     )
                     chip(
                         text: model.calibrated ? "Калибровк бэлэн" : "Калибровкгүй",
@@ -419,9 +419,7 @@ struct CalibrationSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text(prompt.purpose == .monocularTape
-                         ? "Монокуляр гүний коэффициентийг камерын линзээс дэлгэцийн төвд ойрхон цэг хүртэл туузаар хэмжсэн зайд тохируулна. 2–3 цэгээр хэмжих нь илүү тогтвортой."
-                         : "LiDAR-ийн заалтыг камерын линзээс дэлгэцийн төвд ойрхон цэг хүртэлх туузаар хэмжсэн зайтай харьцуулна. Энэ нь зөвхөн шалгалт бөгөөд коэффициент хадгалахгүй.")
+                    Text("RGB монокуляр гүний коэффициентийг камерын линзээс дэлгэцийн төвд ойрхон цэг хүртэл туузаар хэмжсэн зайд тохируулна. 2–3 цэгээр хэмжих нь илүү тогтвортой.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
 
@@ -478,16 +476,6 @@ struct CalibrationSheet: View {
                         .foregroundStyle(.green)
                     }
 
-                    if prompt.purpose == .lidarVerification,
-                       let error = model.lastCalibrationErrorPercent {
-                        Label(
-                            "Алдаа: \(MongolianLabels.percent(error))",
-                            systemImage: abs(error) <= 3 ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
-                        )
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(abs(error) <= 3 ? .green : .orange)
-                    }
-
                     HStack {
                         Button("Дуусгах") {
                             model.finishCalibration()
@@ -506,9 +494,7 @@ struct CalibrationSheet: View {
                 }
                 .padding(20)
             }
-            .navigationTitle(prompt.purpose == .monocularTape
-                             ? "Зай тохируулах"
-                             : "LiDAR шалгах")
+            .navigationTitle("Зай тохируулах")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

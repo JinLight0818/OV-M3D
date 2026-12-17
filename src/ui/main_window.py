@@ -145,6 +145,7 @@ class MainWindow(QMainWindow):
         self.scale_profile = None
         self._profile_validated = False
         self._profile_uncertainty = 0.0
+        self._profile_model_uncertainty = 0.0
         self._measured_objects = []
         self._measured_pairs = []
         self._detection_cache = OrderedDict()
@@ -917,6 +918,7 @@ class MainWindow(QMainWindow):
         self.scale_profile = None
         self._profile_validated = False
         self._profile_uncertainty = 0.0
+        self._profile_model_uncertainty = 0.0
         stored_profile = self.settings.value(f"{self._profile_key}/scale_profile")
         if stored_profile:
             try:
@@ -934,6 +936,11 @@ class MainWindow(QMainWindow):
                     self._depth_shift = candidate.shift_m
                     self._profile_validated = bool(candidate.validated)
                     self._profile_uncertainty = relative_uncertainty(candidate)
+                    try:
+                        rmse = float(candidate.validation.get("rmse_m", 0.0) or 0.0)
+                    except (TypeError, ValueError):
+                        rmse = 0.0
+                    self._profile_model_uncertainty = rmse if np.isfinite(rmse) and rmse > 0 else 0.0
         self._profile_hfov = self._profile_number("hfov", None, 1.0, 179.0)
         self.controls.set_depth_scale(self.depth_scale)
 
@@ -1099,6 +1106,7 @@ class MainWindow(QMainWindow):
         self.scale_profile = None
         self._profile_validated = False
         self._profile_uncertainty = 0.0
+        self._profile_model_uncertainty = 0.0
         self._save_profile_number("depth_scale", self.depth_scale)
         if self._profile_key is not None:
             self.settings.remove(f"{self._profile_key}/scale_profile")
@@ -1283,6 +1291,7 @@ class MainWindow(QMainWindow):
                 calibrated=bool(self.intrinsics.calibrated) if self.intrinsics else False,
                 profile_validated=self._profile_validated,
                 relative_uncertainty=self._profile_uncertainty,
+                model_uncertainty_m=self._profile_model_uncertainty,
                 usable_range_m=(self.scale_profile.usable_range_m
                                 if self.scale_profile is not None
                                 and self._profile_validated else None),
@@ -1532,6 +1541,11 @@ class MainWindow(QMainWindow):
         self._depth_shift = float(profile.shift_m)
         self._profile_validated = bool(profile.validated)
         self._profile_uncertainty = relative_uncertainty(profile)
+        try:
+            rmse = float(profile.validation.get("rmse_m", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            rmse = 0.0
+        self._profile_model_uncertainty = rmse if np.isfinite(rmse) and rmse > 0 else 0.0
         self.controls.set_depth_scale(self.depth_scale)
         if self._profile_key is not None:
             self._save_profile_number("depth_scale", self.depth_scale)

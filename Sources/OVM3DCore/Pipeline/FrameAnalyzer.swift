@@ -10,22 +10,17 @@ public enum MeasurementMode: String, CaseIterable, Codable, Equatable, Sendable 
     }
 }
 
+/// Production depth source is RGB monocular only. Hardware depth sensors are
+/// not part of the measurement path.
 public enum DepthSource: String, CaseIterable, Codable, Equatable, Sendable {
-    case lidar
     case monocular
 
     public var snapshotMode: String {
-        switch self {
-        case .lidar: return "lidar"
-        case .monocular: return "mono"
-        }
+        "mono"
     }
 
     public var displayName: String {
-        switch self {
-        case .lidar: return "LiDAR"
-        case .monocular: return "Монокуляр"
-        }
+        "RGB монокуляр"
     }
 }
 

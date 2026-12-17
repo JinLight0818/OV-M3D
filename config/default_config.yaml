@@ -1,4 +1,6 @@
-# Замыг төслийн үндэснээс тоолно.
+# Production горим: зөвхөн RGB камер (утасны USB/Wi-Fi stream эсвэл video replay).
+# ToF/ESP32 fusion нь legacy бөгөөд default-аар унтраалттай.
+mode: rgb_only
 source: 0
 intrinsics: config/camera_intrinsics.yaml
 snapshot_dir: data/snapshots
@@ -51,11 +53,15 @@ smoothing:
   process_noise: 0.001
   measurement_noise: 0.02
 serial:
+  # Legacy ESP32 ToF зам; production RGB-only горимд ашиглахгүй.
+  enabled: false
   # Тодорхой портыг жишээлбэл /dev/ttyACM0 гэж өгнө.
   port: null
   baud: 921600
   max_age_s: 0.25
 fusion:
+  # false үед ToF/ESP32 код огт ачаалагдахгүй; зөвхөн RGB monocular depth.
+  enabled: false
   # Камерын төвөөс мэдрэгчийн төв хүртэл баруун ба доош чиглэсэн тэмдэгтэй метр.
   dx_m: 0.025
   dy_m: 0.0

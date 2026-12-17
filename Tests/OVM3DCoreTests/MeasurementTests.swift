@@ -167,11 +167,11 @@ final class TrackSmootherTests: XCTestCase {
             maximumDimensionRelativeJump: 10
         )
         let smoother = TrackSmoother(parameters: parameters)
-        let first = smoother.update(trackID: 1, measurement: geometry(z: 1), sourceID: "lidar")
+        let first = smoother.update(trackID: 1, measurement: geometry(z: 1), sourceID: "monocular")
         assertClose(first.z, 1)
-        let second = smoother.update(trackID: 1, measurement: geometry(z: 3), sourceID: "lidar")
+        let second = smoother.update(trackID: 1, measurement: geometry(z: 3), sourceID: "monocular")
         assertClose(second.z, 2)
-        let third = smoother.update(trackID: 1, measurement: geometry(z: 3), sourceID: "lidar")
+        let third = smoother.update(trackID: 1, measurement: geometry(z: 3), sourceID: "monocular")
         assertClose(third.z, 2.5)
     }
 
@@ -186,12 +186,12 @@ final class TrackSmootherTests: XCTestCase {
         _ = smoother.update(
             trackID: 1,
             measurement: geometry(width: 10, height: 20),
-            sourceID: "lidar"
+            sourceID: "monocular"
         )
         let output = smoother.update(
             trackID: 1,
             measurement: geometry(width: 18, height: 24),
-            sourceID: "lidar"
+            sourceID: "monocular"
         )
         assertClose(output.widthCM, 12)
         assertClose(output.heightCM, 21)
@@ -205,8 +205,8 @@ final class TrackSmootherTests: XCTestCase {
             maximumDimensionRelativeJump: 10
         )
         let smoother = TrackSmoother(parameters: parameters)
-        _ = smoother.update(trackID: 1, measurement: geometry(z: 1), sourceID: "lidar")
-        let output = smoother.update(trackID: 1, measurement: geometry(z: 3), sourceID: "lidar")
+        _ = smoother.update(trackID: 1, measurement: geometry(z: 1), sourceID: "monocular")
+        let output = smoother.update(trackID: 1, measurement: geometry(z: 3), sourceID: "monocular")
         assertClose(output.z, 3)
     }
 
@@ -219,7 +219,7 @@ final class TrackSmootherTests: XCTestCase {
                 maximumDimensionRelativeJump: 10
             )
         )
-        _ = smoother.update(trackID: 1, measurement: geometry(z: 1), sourceID: "lidar")
+        _ = smoother.update(trackID: 1, measurement: geometry(z: 1), sourceID: "monocular")
         let output = smoother.update(trackID: 1, measurement: geometry(z: 3), sourceID: "mono")
         assertClose(output.z, 3)
         XCTAssertEqual(smoother.liveTrackIDs, [1])
@@ -227,8 +227,8 @@ final class TrackSmootherTests: XCTestCase {
 
     func testRetainAndReset() {
         let smoother = TrackSmoother()
-        _ = smoother.update(trackID: 1, measurement: geometry(), sourceID: "lidar")
-        _ = smoother.update(trackID: 2, measurement: geometry(), sourceID: "lidar")
+        _ = smoother.update(trackID: 1, measurement: geometry(), sourceID: "monocular")
+        _ = smoother.update(trackID: 2, measurement: geometry(), sourceID: "monocular")
         smoother.retain(liveTrackIDs: [2])
         XCTAssertEqual(smoother.liveTrackIDs, [2])
         smoother.reset()

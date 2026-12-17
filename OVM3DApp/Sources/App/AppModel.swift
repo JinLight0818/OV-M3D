@@ -233,13 +233,9 @@ final class AppModel: ObservableObject {
     private func apply(_ update: FrameUpdate) {
         frame = update
         loadCalibrationProfileIfNeeded(for: update)
-        if update.depthSource == .lidar {
-            calibrationScale = nil
-        }
     }
 
     private func loadCalibrationProfileIfNeeded(for update: FrameUpdate) {
-        guard update.depthSource == .monocular else { return }
         let key = calibrationKey(for: update)
         guard key != loadedCalibrationKey else { return }
         loadedCalibrationKey = key
@@ -261,19 +257,17 @@ final class AppModel: ObservableObject {
     }
 
     var calibrated: Bool {
-        guard let frame else { return false }
-        return frame.depthSource == .lidar || calibrationScale != nil
+        guard frame != nil else { return false }
+        return calibrationScale != nil
     }
 
     var showsCalibrationWarning: Bool {
         guard let frame else { return false }
-        return frame.depthSource == .monocular
-            && models.depthModelAvailable
-            && calibrationScale == nil
+        return models.depthModelAvailable && calibrationScale == nil
     }
 
     var requiresMonocularModel: Bool {
-        pipeline.depthSource == .monocular && !models.depthModelAvailable
+        pipeline.depthSource != .monocular || !models.depthModelAvailable
     }
 
     var requiresDetectorModel: Bool {
@@ -350,9 +344,7 @@ final class AppModel: ObservableObject {
             )
             return
         }
-        calibrationPurpose = frame.depthSource == .lidar
-            ? .lidarVerification
-            : .monocularTape
+        calibrationPurpose = .monocularTape
         calibrationSamples.removeAll()
         lastCalibrationErrorPercent = nil
         calibrationPrompt = nil
@@ -413,9 +405,6 @@ final class AppModel: ObservableObject {
                 CalibrationStore.save(profile)
                 loadedCalibrationKey = key
             }
-        case .lidarVerification:
-            lastCalibrationErrorPercent =
-                (prompt.predictedDepthM - trueDistanceM) / trueDistanceM * 100
         }
     }
 
