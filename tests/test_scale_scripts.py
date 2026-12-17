@@ -45,7 +45,7 @@ def test_calibrate_scale_cli_writes_validated_profile_with_backup(tmp_path):
         "--source", "camera:0", "--resolution", "640x480", "--model-id", "depth",
         "--model-hash", "hash1", "--metadata", '{"note": "test"}',
     ]
-    first = subprocess.run(command, capture_output=True, text=True, check=False)
+    first = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
     assert first.returncode == 0, first.stderr
     assert "affine" in first.stdout and "holdout" in first.stdout
     data = yaml.safe_load(output.read_text(encoding="utf-8"))
@@ -59,7 +59,7 @@ def test_calibrate_scale_cli_writes_validated_profile_with_backup(tmp_path):
     assert data["validation"]["rmse_m"] < 1e-6
     assert data["validation_count"] == 3
     first_text = output.read_text(encoding="utf-8")
-    second = subprocess.run(command, capture_output=True, text=True, check=False)
+    second = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
     assert second.returncode == 0, second.stderr
     assert (tmp_path / "profile.yaml.bak").read_text(encoding="utf-8") == first_text
 
@@ -74,7 +74,7 @@ def test_calibrate_scale_cli_reports_missing_validation(tmp_path):
     result = subprocess.run(
         [sys.executable, str(ROOT / "scripts/calibrate_scale.py"),
          "--observations", str(csv_path), "--output", str(tmp_path / "out.yaml")],
-        capture_output=True, text=True, check=False)
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
     assert result.returncode == 1
     assert "validation" in result.stderr
 
@@ -116,7 +116,7 @@ def test_capture_scale_samples_real_model_on_video(tmp_path):
          "--frames", "2", "--warmup", "1", "--validation-every", "2",
          "--non-interactive", "--depth-device", "CPU",
          "--output", str(output), "--raw-output", str(raw_output)],
-        capture_output=True, text=True, check=False)
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
     assert result.returncode == 0, result.stderr
     with output.open(newline="", encoding="utf-8-sig") as stream:
         rows = list(csv.DictReader(stream))
