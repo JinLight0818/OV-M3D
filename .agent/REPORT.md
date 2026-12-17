@@ -332,9 +332,9 @@ freiburg1_desk2 holdout дээр baseline-тай харьцуулсан. Holdout
   required artifacts), `tests/test_measurement_quality.py` квадрат нийлбэр;
   `tests/test_app.py` legacy ToF тест lazy import-той нийцүүлсэн.
 - CI/PR: https://github.com/JinLight0818/OV-M3D/pull/3 (base main);
-  шинэ push-ийн run-ийг доор COMMITS.md-д тэмдэглэнэ. Өмнөх run
-  `50048116093` Ubuntu/Windows/Swift бүгд PASS. PR #1, #2 өмнөх шат
-  хэрэглэгчээр merge хийгдсэн (`fffe8e8`, `d222948`).
+  run `50055520475` Ubuntu 24.04/Windows/Swift-core бүгд PASS
+  (196 Python + 94 Swift). PR #1, #2 өмнөх шат хэрэглэгчээр merge хийгдсэн
+  (`fffe8e8`, `d222948`).
 
 ## UNVERIFIED
 

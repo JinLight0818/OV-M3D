@@ -436,7 +436,8 @@ UNVERIFIED гэж тэмдэглэх.
       phone-recorded accuracy биш. Production uncertainty ±1σ/±2σ coverage
       78.8%/94.1% (TUM replay offline).
 - [x] **P8 Tests/ruff/Swift/self-test.** Python 196 passed, ruff clean,
-      Swift 94 passed, `--self-test` OK. CI PR #3-ыг push дараа шалгана.
+      Swift 94 passed, `--self-test` OK. CI PR #3 run `50055520475`
+      Ubuntu/Windows/Swift бүгд PASS.
 - [ ] **Physical phone (blocked).** iPhone 15 Pro Max USB/Wi-Fi stream,
       бодит phone profile calibration, 0.3–5 м physical reference trials,
       phone holdout accuracy, 30 мин thermal/device test — энэ орчинд
