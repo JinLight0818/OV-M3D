@@ -2,6 +2,7 @@
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -12,8 +13,8 @@ BASH = shutil.which("bash")
 
 
 def test_iphone_usb_script_syntax():
-    if BASH is None:
-        pytest.skip("bash байхгүй (Windows)")
+    if BASH is None or sys.platform == "win32":
+        pytest.skip("bash/WSL байхгүй (Windows)")
     result = subprocess.run(
         ["bash", "-n", str(SCRIPT)],
         cwd=ROOT,
@@ -25,8 +26,8 @@ def test_iphone_usb_script_syntax():
 
 
 def test_iphone_usb_help_does_not_require_device():
-    if BASH is None:
-        pytest.skip("bash байхгүй (Windows)")
+    if BASH is None or sys.platform == "win32":
+        pytest.skip("bash/WSL байхгүй (Windows)")
     result = subprocess.run(
         ["bash", str(SCRIPT), "--help"],
         cwd=ROOT,
