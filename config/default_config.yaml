@@ -27,6 +27,9 @@ detector:
 depth:
   backend: openvino
   device: GPU
+  # Профайлын гүний гаралтын гэрээ: метр, axial depth, preprocessing ID.
+  profile_version: 1
+  metric: true
   hf_model: depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf
   ir_path: models/depth.xml
   onnx_path: models/depth.onnx
