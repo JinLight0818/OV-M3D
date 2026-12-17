@@ -1283,6 +1283,9 @@ class MainWindow(QMainWindow):
                 calibrated=bool(self.intrinsics.calibrated) if self.intrinsics else False,
                 profile_validated=self._profile_validated,
                 relative_uncertainty=self._profile_uncertainty,
+                usable_range_m=(self.scale_profile.usable_range_m
+                                if self.scale_profile is not None
+                                and self._profile_validated else None),
                 depth_age_frames=age,
                 source=self._depth_device or "monocular_depth")
             self._measure_ms = (time.perf_counter() - started) * 1000.0

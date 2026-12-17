@@ -95,12 +95,26 @@ def distance_3d(first: Measurement, second: Measurement) -> float:
     return hypot(first.x - second.x, first.y - second.y, first.z - second.z)
 
 
-def _quality_status(calibrated: bool, profile_validated: bool) -> tuple[str, str]:
+def _quality_status(calibrated: bool, profile_validated: bool,
+                    in_range: bool = True) -> tuple[str, str]:
     if not calibrated:
         return STATUS_ESTIMATED, "Камерын калибровк хийгээгүй (fallback intrinsics)"
     if not profile_validated:
         return STATUS_ESTIMATED, "Гүний scale profile бие даасан validation-гүй"
+    if not in_range:
+        return STATUS_ESTIMATED, "Гүн профайлын хүчинтэй мужнаас гадуур (extrapolation)"
     return STATUS_VALIDATED, "Калибровк ба бие даасан validation хангагдсан"
+
+
+def _range_contains(usable_range_m, z: float) -> bool:
+    if usable_range_m is None:
+        return True
+    if len(usable_range_m) != 2:
+        raise ValueError("Хүчинтэй муж (доод, дээд) хоёр тоо байна.")
+    low, high = float(usable_range_m[0]), float(usable_range_m[1])
+    if not (isfinite(low) and isfinite(high) and 0 < low <= high):
+        raise ValueError("Хүчинтэй муж эерэг, өсөх эрэмбэтэй байна.")
+    return low <= z <= high
 
 
 def _sample_stats(region: np.ndarray, percentile: float):
@@ -140,7 +154,8 @@ def measure_object_detailed(depth: np.ndarray, box: Sequence[float], k: Intrinsi
                             min_samples: int | None = None,
                             calibrated: bool = False,
                             profile_validated: bool = False,
-                            relative_uncertainty: float = 0.0
+                            relative_uncertainty: float = 0.0,
+                            usable_range_m=None
                             ) -> tuple[Measurement, MeasurementQuality] | None:
     """Хүрээний төв хэсгийн гүнээс хэмжээ, чанарын үзүүлэлтийг хамт олно.
 
@@ -186,7 +201,8 @@ def measure_object_detailed(depth: np.ndarray, box: Sequence[float], k: Intrinsi
     sigma_r = abs(jac_r) * sigma_z
     width_cm = 100 * du * z / k.fx
     height_cm = 100 * dv * z / k.fy
-    status, reason = _quality_status(calibrated, profile_validated)
+    in_range = _range_contains(usable_range_m, z)
+    status, reason = _quality_status(calibrated, profile_validated, in_range)
     quality = MeasurementQuality(
         status=status,
         reason=reason,
@@ -254,7 +270,8 @@ def measure_points_detailed(depth: np.ndarray, first, second, k: Intrinsics, rad
                             percentile: float = 50, min_valid: float = 0.5, *,
                             calibrated: bool = False,
                             profile_validated: bool = False,
-                            relative_uncertainty: float = 0.0) -> PointPair | None:
+                            relative_uncertainty: float = 0.0,
+                            usable_range_m=None) -> PointPair | None:
     """A, B цэгийн 3D зайг тодорхойгүй байдалтай нь хамт олно."""
     if not isfinite(relative_uncertainty) or relative_uncertainty < 0:
         raise ValueError("Харьцангуй тодорхойгүй байдал сөрөг бус төгсгөлөг тоо байна.")
@@ -281,7 +298,9 @@ def measure_points_detailed(depth: np.ndarray, first, second, k: Intrinsics, rad
         distance_sigma = hypot(g1 * sigma1, g2 * sigma2)
     else:
         distance_sigma = hypot(sigma1, sigma2)
-    status, reason = _quality_status(calibrated, profile_validated)
+    in_range = (_range_contains(usable_range_m, z1)
+                and _range_contains(usable_range_m, z2))
+    status, reason = _quality_status(calibrated, profile_validated, in_range)
     return PointPair(
         a, b, distance, dx, dy, dz,
         distance_uncertainty_m=float(distance_sigma),

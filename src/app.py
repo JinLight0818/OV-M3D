@@ -53,7 +53,7 @@ def save_snapshot(directory, screen, record):
 
 def measure(detections, depth, k, smoothing, sampling, *, calibrated=False,
             profile_validated=False, relative_uncertainty=0.0,
-            depth_age_frames=None, source="monocular_depth"):
+            usable_range_m=None, depth_age_frames=None, source="monocular_depth"):
     """Detections-ийг гүнээс хэмжиж, valid/invalid бүх объектыг status-тай буцаана."""
     objects, measurements, qualities = [], {}, {}
     for det in detections:
