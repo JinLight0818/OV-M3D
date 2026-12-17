@@ -1817,7 +1817,9 @@ def _self_test_models(config):
 
     detector_path = ROOT / config["detector"]["ir_path"]
     synthetic = not detector_path.is_file()
-    with TemporaryDirectory(prefix="ov-m3d-self-test-") as tmp:
+    # Windows дээр OpenVINO compiled model файлын бариулыг түр зуурын хавтас
+    # устгахаас өмнө гаргаж амжихгүй байж болзошгүй тул cleanup алдааг үл хэрэгсэнэ.
+    with TemporaryDirectory(prefix="ov-m3d-self-test-", ignore_cleanup_errors=True) as tmp:
         detector_config = {**config["detector"], "backend": "openvino", "device": "CPU",
                            "dynamic_fallback": False}
         if synthetic:
