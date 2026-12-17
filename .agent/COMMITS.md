@@ -27,3 +27,15 @@ were not reset or amended.
 The partial `.gitignore` commits include only the iOS additions; pre-existing
 desktop `.gitignore` edits remain unstaged in the working tree. Other unstaged
 desktop changes from earlier work were deliberately left alone.
+
+## 2026-12-17 desktop measurement quality / calibration branch
+
+Branch `feat/measurement-quality-calibration` (base `iphone-app` @ `87d2db3`).
+`models_backup/` stayed untracked and untouched.
+
+| Hash | Message |
+|---|---|
+| `eb2dac5` | `feat(core): add measurement quality, multi-point scale calibration and robust ToF` |
+| `6c403f8` | `feat(ui): add calibration wizard, multi-point scale dialog and quality status` |
+| `b2fcd53` | `feat(swift): add shared fixture parity and multi-point calibration` |
+| `15d3e8b` | `docs: document measurement quality, calibration workflow and verification` |
