@@ -6,23 +6,39 @@ camera_width: 640
 camera_height: 480
 detector:
   backend: openvino
-  device: CPU
+  # GPU нь хэмжилтээр CPU-ээс хурдан (PLANS.md); GPU байхгүй бол Runtime
+  # автоматаар CPU руу шилжиж, шалтгааныг HUD/status bar-д харуулна.
+  device: GPU
+  # Энэ IR-ийг GPU дээр default FP16-аар ажиллуулахад гаралт бүхэлдээ NaN
+  # болсон тул detector-т f32 шаардана. Depth default precision-оо хадгална.
+  precision: f32
   prompts: [cup, phone, laptop]
-  dynamic_fallback: true
+  dynamic_fallback: false
   weights: models/yolov8s-worldv2.pt
   ir_path: models/detector.xml
   onnx_path: models/detector.onnx
   image_size: 640
   confidence: 0.1
+  # 1 = кадр бүрт; 2–3 = хооронд нь tracker таамаглал (хурдан).
+  detector_every_n_frames: 1
+  max_predict_frames: 6
+  # Detector руу өгөхөөс өмнө кадрыг жижигрүүлэх (1.0 = идэвхгүй).
+  downscale: 1.0
 depth:
   backend: openvino
   device: GPU
+  # Профайлын гүний гаралтын гэрээ: метр, axial depth, preprocessing ID.
+  profile_version: 1
+  metric: true
   hf_model: depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf
   ir_path: models/depth.xml
   onnx_path: models/depth.onnx
   input_height: 392
   input_width: 518
-  depth_every_n_frames: 2
+  # CPU дээр 4–6 илүү тогтвортой; GPU дээр 1–2 байж болно.
+  depth_every_n_frames: 4
+  # Камерын профайлын depth_scale байхгүй үед хэрэглэх коэффициент.
+  depth_scale: 1.0
   # Ижил өргөнд дүйцүүлсэн жишиг фокусыг хэмжилтээр тогтоосны дараа оруулна.
   train_focal_px: null
   focal_reference_width: 640
@@ -50,3 +66,6 @@ fusion:
   min_spread_m: 0.05
 proximity_warning_m: 0.30
 bev_range_m: 4.0
+performance:
+  # Идэвхгүй бол зөвхөн detector ажиллаж, гүн/хэмжилт зогсоно.
+  measurement_enabled: true

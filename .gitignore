@@ -3,6 +3,10 @@ __pycache__/
 .pytest_cache/
 venv/
 .venv/
+.venv-desktop/
+.venv-export/
+/build/
+/dist/
 *.pt
 *.pth
 *.onnx
@@ -21,3 +25,24 @@ results/*
 *.egg-info/
 .ultralytics/
 .pio/
+assets/samples/*
+!assets/samples/.gitkeep
+!assets/docs/
+!assets/docs/**
+
+# iOS / Swift package build products (do not commit model binaries)
+.venv-ios/
+.build/
+.swiftpm/
+DerivedData/
+OVM3D.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+*.mlpackage/
+*.mlmodelc/
+OVM3DApp/Resources/Models/*
+!OVM3DApp/Resources/Models/README.md
+.DS_Store
+
+
+frozen-dist/

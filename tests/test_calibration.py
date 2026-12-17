@@ -1,6 +1,5 @@
 """Мэдэгдэж буй камераар проекцолсон самбараас фокусыг сэргээж шалгана."""
 
-from pathlib import Path
 import sys
 
 import cv2
@@ -29,7 +28,7 @@ def test_calibration_from_projected_boards(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["camera_calibrate", "--images", str(tmp_path / "*.png"),
                                       "--square-mm", "25", "--output", str(output)])
     camera_calibrate.main()
-    result = yaml.safe_load(output.read_text())
+    result = yaml.safe_load(output.read_text(encoding="utf-8"))
     assert result["calibrated"]
     assert result["rms_px"] < 0.5
     assert result["fx"] == pytest.approx(600., rel=0.02)

@@ -1,115 +1,441 @@
-# OV-M3D
+# OV-M3D iPhone
 
-**Open-Vocabulary 3D Spatial Measurement (RGB + ToF Fusion)**<br>
-*Монокуляр гүн болон ToF мэдрэгчийн нэгдэлд суурилсан дурын объектын 3D хэмжилт, хяналтын систем*
+**Камер ба гүнээс объектын орон зайн хэмжилт хийдэг, бүрэн offline iPhone апп.**
 
-Вебкам руу аяга, утас хоёрыг харуулж, `cup, phone` гэж оруулна. Програм биет бүрд дугаар оноож, камераас биет хүртэлх шулуун зай, харагдах өргөн ба өндөр, хоёр биетийн хоорондох орон зайн зайг харуулна. Өнгөт дүрсийг дангаар нь ашиглах эсвэл ESP32 (мэдрэгч унших микроконтроллер)-т холбосон ToF (гэрлийн нисэлтийн хугацаагаар зай хэмжих мэдрэгч)-ийн заалтаар гүнийг засах боломжтой.
+Энэ хавтас нь OV-M3D төслийн iPhone хувилбар юм. Камер → объект таних →
+метрийн гүн → объектын XYZ, зай, харагдах өргөн/өндөр, хоёр объектын хоорондын
+3D зай, мөн чөлөөт A→B шугаман хэмжилт хийнэ. Бүх боловсруулалт төхөөрөмж дээр
+явагдана. Сүлжээ, аккаунт, телеметр, аналитик ашиглахгүй.
 
-Координатын эх нь камерын оптик төв. $X$ баруун, $Y$ доош, $Z$ урагш чиглэнэ. Хэмжилтийн цэг нь илэрсэн хүрээний төв цацраг дээр, харагдах гадаргуугийн төлөөлөх гүнд оршино. Налуу биет, халхлагдсан ирмэг, сул илрүүлэлтээс шалтгаалж тооцсон өргөн, өндөр нь шугамаар хэмжсэн хэмжээнээс зөрнө. Дэлгэц дээрх хайрцгийн арын ирмэг нь дүрслэлийн зориулалттай. Шалгалтын самбар зөвхөн калибровк хийхэд хэрэгтэй.
+> Python desktop хувилбарын тайлбар, калибровкын wizard, олон цэгийн scale
+> профайл, хэмжилтийн чанар/uncertainty болон 2026-12-17-ны бодит тест/хурдны
+> үр дүнг [README-desktop.md](README-desktop.md)-ээс, гар шалгалтыг
+> [MANUAL_CHECKS.md](MANUAL_CHECKS.md)-ээс үзнэ үү.
+> iPhone USB-C кабель, source preset, timing HUD ба benchmark-ийг доорх
+> **OV-M3D Desktop: iPhone USB-C кабелиар** хэсгээс үзнэ үү.
 
-## Суулгах ба эхний ажиллуулалт
+## Хурдан эхлэл (Mac дээр)
 
-Зорилтот орчин нь Ubuntu 26.04 LTS (урт хугацааны дэмжлэгтэй систем), Intel Core 5 120U, 16 ГБ санах ой, Intel-ийн нэгдсэн графиктай зөөврийн компьютер. GNOME Wayland (цонхны орчин) дээр ажиллуулах скрипт XWayland (X11 цонх ажиллуулах давхарга)-ийг сонгодог. Командуудыг төслийн үндсээс ажиллуулна.
+1. **Шаардлагатай зүйлсийг суулгана.**
 
-```bash
-bash scripts/setup_ubuntu.sh
-source .venv/bin/activate
-python -m pytest -q
-python -m src.models.export_openvino
-bash scripts/run_demo.sh --source 0
+   ```bash
+   xcode-select --install
+   brew install xcodegen
+   python3.12 --version
+   ```
+
+   Xcode 15.4 буюу түүнээс шинэ, macOS 14+ шаардлагатай. Камер, ARKit, Core ML
+   ажиллуулахын тулд физик iPhone хэрэгтэй; iOS Simulator дээр зөвхөн compile
+   шалгана.
+
+2. **Загваруудыг бэлтгэнэ.**
+
+   ```bash
+   scripts/fetch_models.sh --install
+   ```
+
+   Энэ нь тусдаа `.venv-ios` Python орчин үүсгэж, YOLO-World v2-S танигчийг
+   `cup, phone, laptop` гэсэн тогтмол толь бичигтэйгээр, метрийн Depth Anything
+   V2 Indoor Small гүний загварыг Core ML болгон экспортлоод
+   `.mlmodelc` болгон compile хийнэ. Дараа нь:
+
+   ```bash
+   xcodegen generate
+   ```
+
+   Загвар байхгүй бол апп эвдрэхгүй: монгол хэлээр "Танигчгүй" / "Гүний
+   загваргүй" гэсэн тодорхой мессеж харуулна. Загварууд 50 MB-аас том тул git-д
+   орохгүй.
+
+3. **Xcode дээр нээж, гарын үсэг зурна.**
+
+   ```bash
+   open OVM3D.xcodeproj
+   ```
+
+   `OVM3D` target → Signing & Capabilities → Team-д өөрийн Apple ID-г сонгоно.
+   Үнэгүй Apple ID ашиглаж болно. Үнэгүй provisioning 7 хоногийн дараа дуусдаг
+   тул дахин build хийнэ. Эхний удаа iPhone дээр Settings → General → VPN & Device
+   Management → Developer App → Trust хийнэ. Bundle ID нь `mn.ovm3d.app`
+   (placeholder); өөр хүнтэй мөргөлдвөл өөрчилнө.
+
+## Загварын дэлгэрэнгүй
+
+### Танигч
+
+`scripts/export_coreml.py` нь YOLO-World v2-S загварыг
+`set_classes(["cup", "phone", "laptop"])`-оор экспортлоод Core ML болгоно.
+Ангиллын жагсаалт экспортын үед тогтдог; апп дотор зөвхөн экспортлосон
+ангиллуудаас сонгоно. Шинэ ангилал нэмэх бол `--classes`-оор дахин экспортлох
+шаардлагатай.
+
+`OVM3DDetector.labels.json` нь ангиллын нэрсийн эх сурвалж. Загварын гаралт нь
+Ultralytics хувилбараас хамаарч:
+
+- нэг raw tensor `[1, 4+C, N]` эсвэл `[1, N, 4+C]`, эсвэл
+- `confidence` ба `coordinates` гэсэн хоёр массив
+
+байж болно. `OVM3DCore` дэх `YOLODecoder` хоёуланг дэмжинэ; NMS нь
+class-aware. Гаралтын layout-ыг Mac дээр `MANUAL_CHECKS.md`-ийн дагуу шалгана.
+
+### Гүн
+
+- **LiDAR зам (үндсэн):** `ARWorldTrackingConfiguration` дээр `.sceneDepth`.
+  `ARFrame.sceneDepth.depthMap` нь метрээр Float32; `confidenceMap`-ийн medium-ээс
+  доогуур пикселийг хаяна. AI гүн, масштабын калибровк шаардлагагүй.
+  `supportsFrameSemantics(.sceneDepth)`-ээр runtime-д шалгана.
+- **Монокуляр зам:** `Depth-Anything-V2-Metric-Indoor-Small-hf`-ийг Core ML болгож
+  ашиглана. Гаралт нь метр; гэхдээ байгалийн гүн загварын масштаб найдваргүй
+  тул апп "Масштаб тохируулаагүй" гэж анхааруулж, туузаар хэмжсэн зайгаар
+  per-device коэффициент тохируулна. Калибровкгүй үед хэмжилтийн тоог
+  бодит гэж үзэхгүй.
+
+Apple-ийн нийтэлсэн `DepthAnythingV2SmallF16` нь **харьцангуй** гүн гаргадаг
+тул метрийн XYZ-д шууд ашиглахгүй. Тиймээс метрийн indoor Small хувилбарыг
+экспортлоно. Upstream-ийн мэдээлснээр Small нь Apache-2.0, base/large нь
+CC-BY-NC-4.0. Гэхдээ HF дээрх metric small картад license талбар давтагдаагүй
+тул түгээхийн өмнө THIRD_PARTY_NOTICES.md-ийн дагуу баталгаажуулна.
+
+## Хэрэглээ
+
+- **Объект:** илрүүлсэн объект бүрт track ID, зай, харагдах өргөн × өндөр,
+  объектуудын хоорондын 3D зайг зурна. 0.30 м-ээс ойрхон хосыг улаанаар
+  анхааруулна.
+- **Шугаман:** дэлгэц дээр A цэг, дараа нь B цэг дарна. Зай метр ба см-ээр,
+  ΔX/ΔY/ΔZ-ийн хамт гарна. "Буцаах", "Арилгах" ажиллана.
+- **Хоёулаа:** объект ба шугаманыг зэрэг үзүүлнэ.
+- **Гүн:** гүний colormap overlay-г асаах/унтраана.
+- **Зай:** калибровк эсвэл LiDAR-ийн нэг цэгийн шалгалт.
+- **Ангилал:** зөвхөн экспортлосон ангиллуудаас сонгоно.
+- **Агшин:** PNG + JSON + CSV-г Documents/OVM3D дотор хадгалаад share sheet
+  нээлттэй болгоно.
+- **Сессиа:** хадгалсан агшнуудыг нэг session JSON болгож экспортлоно.
+
+### Калибровк (монокуляр)
+
+1. "Зай" товч дарж, хэмжих цэг дээр дарна.
+2. Туузаар хэмжсэн бодит зайг метрээр оруулна.
+3. "Хэмжилт нэмэх" дарна. 2–3 цэгээр давтаж, медиан коэффициентийг авна.
+4. "Дараагийн цэг" → дахин цэг сонгоно; "Дуусгах" → хадгална.
+
+Коэффициент нь төхөөрөмжийн model identifier болон камерын native нягтралаар
+`UserDefaults`-д хадгалагдана. LiDAR дээр зөвхөн шалгалт хийнэ; коэффициент
+хадгалахгүй.
+
+## Файлын бүтэц
+
+```text
+Package.swift                     OVM3DCore (Linux дээр тестлэгдэнэ)
+Sources/OVM3DCore/                Цэвэр Swift: геометр, sampling, tracker, export
+Tests/OVM3DCoreTests/             94 XCTest
+OVM3DApp/Sources/                 ARKit, Vision, Core ML, SwiftUI (Mac-only)
+OVM3DApp/Resources/Models/        git-д орохгүй .mlmodelc загварууд
+project.yml                       XcodeGen-ээр .xcodeproj үүсгэнэ
+scripts/export_coreml.py          YOLO-World + метрийн гүн export
+scripts/fetch_models.sh           Mac дээр загвар бэлтгэх, compile хийх
+MANUAL_CHECKS.md                  Mac/device шалгалтын жагсаалт
+THIRD_PARTY_NOTICES.md            Загвар/фреймворкийн лицензийн тэмдэглэл
+.agent/PLANS.md                   ExecPlan
+.agent/REPORT.md                  Эцсийн тайлан
 ```
 
-Суулгагч Python 3.12 орчин үүсгэж, PyTorch (мэдрэлийн сүлжээний сан)-ийн CPU (төв процессор)-ийн хувилбарыг сонгоно. Анхны суулгалт ба жин хөрвүүлэлтэд сүлжээ шаардлагатай. Хөрвүүлэгч YOLO-World-v2-S (текстээр нэрлэсэн биет илрүүлэгч)-ийн `yolov8s-worldv2.pt` болон Depth Anything V2 Metric Indoor Small (дотор орчны гүнийг метрээр таамаглах жижиг загвар)-ийг татна. Ангиллаа `config/default_config.yaml` дотор сонгоод хөрвүүлнэ. `models/` хавтсанд тогтмол үгсийн жагсаалт, ONNX (загвар солилцох хэлбэр), OpenVINO IR (Intel-ийн гүйцэтгэгчийн завсрын дүрслэл)-ийн `.xml` бүтэц ба `.bin` жин гарна. [Илрүүлэгчийн заавар](https://docs.ultralytics.com/models/yolo-world/) · [Метрийн гүний жин](https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf)
+## Тест
 
-Камер, цуваа порт эсвэл график төхөөрөмжид эрх хүрэлцэхгүй бол дараах тушаалаар хэрэглэгчээ харгалзах бүлэгт нэмээд системээс гарч дахин нэвтэрнэ. `clinfo -l` нь OpenCL (график төхөөрөмжид тооцоолол ажиллуулах орчин)-ийн төхөөрөмжийг жагсаана. Гүний загвар GPU (график процессор) ашиглах боломжгүй үед CPU дээр үргэлжилнэ. [Intel-ийн тохиргоо](https://docs.openvino.ai/2024/get-started/configurations/configurations-intel-gpu.html)
-
-```bash
-sudo usermod -aG render,video,dialout "$USER"
-clinfo -l
-```
-
-Бичлэг ашиглах бол `bash scripts/run_demo.sh --source data/video.mp4` гэж ажиллуулна. Өмнөх бичлэгт одоо залгаатай мэдрэгчийн шинэ заалтыг холихоос сэргийлж дан камераар боловсруулна.
-
-## Дэлгэц ба удирдлага
-
-| Товч | Үйлдэл |
-|---|---|
-| `M` | Дан камер ба камер–мэдрэгчийн горимыг ээлжлүүлнэ. Хүчинтэй тааруулалт бүрдээгүй эсвэл холбоо тасарсан үед дэлгэцэд «Дан камер» харагдана. |
-| `P` | Терминалд ангиллуудыг таслалаар зааглаж оруулна. Жишээ нь `cup, phone, laptop`. |
-| `S` | Нэг кадрын зураг, бодит горим, объектын координат, хэмжээ, хосын зайг `data/snapshots/` дотор ижил нэртэй PNG (зураг), JSON (бүтэцтэй бичвэр) файлаар хадгална. |
-| `Q` | Дүрс авалт, цуваа порт болон цонхыг хаана. |
-
-Үндсэн дүрсэн дээрх хоёр объектын төв 0.30 м-ээс ойртоход тэдгээрийн холбоос улаан болно. Баруун дээд талд Inferno (гүнийг ялгах өнгөний хуваарь), доод талд BEV (дээрээс харсан зураг), харах өнцөг, гүний төхөөрөмж, боловсруулалтын хурд харагдана.
-
-## Тооцооллын урсгал
-
-1. Гажилт зассан нэг кадрыг илрүүлэгч ба гүний загварт зэрэг өгнө. Суурь тохиргоонд илрүүлэгч CPU дээр, гүн Intel GPU дээр ажиллана. Жинг FP16 (16 битийн хөвөгч таслал)-аар шахаж хадгална.
-2. Илрүүлэгчийн тогтмол үгсийг дахин кодлох шаардлагагүй. Шинэ үг өгөхөд `dynamic_fallback: true` сонголтоор PyTorch CPU руу шилжиж, идэвхтэй үгсийн векторыг санах ойд барина. `backend: pytorch` нь шууд энэ горимыг сонгоно. `onnx` ба `openvino` нь хөрвүүлсэн үгсийг ашиглана. ByteTrack (объектыг кадр дамнуулан дугаарлах арга) хүрээ ба дугаарыг буцаана.
-3. `depth_every_n_frames: 2` үед гүнийг хоёр кадр тутамд шинэчилнэ. Хурдан хөдөлгөөн хэмжихэд 1 гэж тохируулна. Гүний утгыг хүрээний төвийн өргөн, өндрийн 38 хувиас 30-р хувийн эрэмбээр сонгоно. Параметрийг 50 болговол медиан хэрэглэнэ.
-4. Мэдрэгчийн шинэ багцыг тухайн кадртай тулгана. Нэг бүсээр масштаб, 64 бүсээр масштаб ба шилжилтийг олно. Параллакс (хоёр линзний байрлалын зөрүү) болон хавтангийн эргэлтийг тооцно. Хүчингүй багц ирэхэд сүүлчийн тохируулгыг хадгална.
-5. 3D (гурван хэмжээст) координат болон харагдах хэмжээг олж, дугаар бүрд EMA (экспоненциал жинтэй дундаж) эсвэл Kalman Filter (төлөвийн эргэлзээг тооцох шүүлтүүр) хэрэглэнэ. Агшинд хадгалсан зайг шүүсэн координатаас тооцдог. [Урсгалын зураг ба багцын бүтэц](docs/03_system_architecture.md) · [Математик үндэслэл](docs/02_methodology_math.md)
-
-## Камер ба фокус
-
-9×6 **дотоод булантай** буюу 10×7 нүдтэй хавтгай самбар ашиглана. Нэг нүдний талыг миллиметрээр хэмжинэ. Доорх жишээнд 25 мм-ийг ашиглав. Самбарыг дүрсний төв, булан, ойр ба хол зайд, зүүн баруун болон дээш доош өөр өөр налуутай харуулж, байрлал бүрд зай авах товч дарна. Дор хаяж найман байрлал авна. `Q` дарахад үр дүн `config/camera_intrinsics.yaml` файлд бичигдэнэ.
+Linux дээр Apple framework-гүй цөмийг шалгана:
 
 ```bash
-QT_QPA_PLATFORM=xcb python -m src.calibration.camera_calibrate --camera 0 --square-mm 25
+swift test
 ```
 
-Зургаас тооцоход `--images 'data/calibration/*.png'` сонголт өгнө. Анхны файл 640×480 дүрсний ойролцоолол тул өөрийн камерын утгаар солих хүртэл хэмжээг урьдчилсан гэж үзнэ. Бичлэгийн үед калибровктой ижил харах өнцөг, фокус, тайралтыг хадгална. `train_focal_px` нь `focal_reference_width` өргөнд дүйцэх жишиг фокус. Утга тогтоогоогүй бол `null` хэвээр үлдээнэ. Фокусыг үнэлгээний сорьцоос тусдаа мэдэгдэж буй зайгаар тааруулна.
+Одоогийн байдал: **94 тест, 0 failure** (Linux Swift 6.1.2, 2026-12-17).
+Тестүүд нь back-projection, intrinsics масштаб, patch percentile, valid ratio,
+object W×H, pair distance, EMA, ByteTrack-style tracker, YOLO decode/NMS (raw,
+split, padded layout), aspect-fill transform, snapshot/CSV/session, calibration,
+mailbox, мөн desktop-тэй хуваалцсан `tests/fixtures/metric_fixtures.json`
+exact projection/planar/pair/ruler fixture болон олон цэгийн scale/affine
+holdout сонголтыг хамарна.
 
-## ESP32 холбох ба бэхлэх
-
-3.3 В тэжээл, 3.3 В логик дэмждэг бэлэн мэдрэгчийн хавтан сонгоно. I2C (хоёр утаст өгөгдөл дамжуулах шугам)-д нэг мэдрэгч холбоно. Тэжээлийг салгасан үед утсаа холбоно.
-
-| Мэдрэгчийн шон | ESP32-C3 SuperMini | ESP32 DevKit | Зориулалт |
-|---|---|---|---|
-| `VIN/3V3` | `3V3` | `3V3` | Хавтангийн 3.3 В оролт |
-| `GND` | `GND` | `GND` | Нийтлэг газардуулга |
-| `SDA` | `GPIO4` | `GPIO21` | Өгөгдөл |
-| `SCL` | `GPIO5` | `GPIO22` | Цаг |
-
-Arduino IDE (микроконтроллерын програм бичих орчин)-д Espressif-ийн `esp32` хавтангийн багцыг суулгана. Сонгосон мэдрэгчдээ тааруулж сангийн менежерээс `VL53L1X` (Pololu-ийн нэг бүст мэдрэгчийн сан) эсвэл `SparkFun VL53L5CX Arduino Library` (8×8 бүст мэдрэгчийн сан)-г суулгана. `firmware/esp32_tof_reader/esp32_tof_reader.ino` файлыг нээнэ. `USE_VL53L5CX` нь 0 бол нэг бүст, 1 бол 64 бүст мэдрэгч ажиллана. C3-д `ESP32C3 Dev Module`, шууд USB холболтод `USB CDC On Boot → Enabled`, энгийн DevKit-д `ESP32 Dev Module` сонгож тохирох порт руу бичнэ. Цуваа дэлгэцээр 921600 бодод нэг мөрийн багц ирж байгааг үзээд дэлгэцээ хааж үндсэн програмыг ажиллуулна. Портыг автоматаар танихгүй бол `serial.port`-д төхөөрөмжийн замыг өгнө. [Нэг бүст мэдрэгчийн сан](https://github.com/pololu/vl53l1x-arduino) · [Олон бүст мэдрэгчийн сан](https://github.com/sparkfun/SparkFun_VL53L5CX_Arduino_Library)
-
-OpenSCAD (параметрт биет загварчлах хэрэгсэл)-д `hardware/sensor_mount.scad` файлыг нээнэ. Дэлгэцийн зузаан, зөөлөвчний зай, хавтангийн өргөн, шурагны төв хоорондын зайг өөрийн эд ангид тааруулна. Хавчаарын ирмэг дэлгэцийн хүрээнд тулж, камерын харах талбай чөлөөтэй байна. Хоёр линзийг урагш зэрэгцүүлээд төв хоорондын баруун, доош чиглэлийн зөрүүг метрээр хэмжиж `fusion.dx_m`, `fusion.dy_m`-д оруулна. Анхны 25 мм нь жишээ утга. Хэвлэх файлыг дараах тушаалаар гаргана.
+Mac дээр:
 
 ```bash
-sudo apt install openscad
-openscad -o /tmp/sensor_mount.stl hardware/sensor_mount.scad
+xcodegen generate
+xcodebuild -project OVM3D.xcodeproj -scheme OVM3D \
+  -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' build
 ```
 
-## Өгөгдөл ба баталгаажуулалт
+## Хэмжилтийн зарчим
+
+- Pinhole: `X=(u-cx)·Z/fx`, `Y=(v-cy)·Z/fy`, `Z=depth`.
+- Зай: `sqrt(X²+Y²+Z²)` (radial, шулуун шугам).
+- Intrinsics: ARKit-ийн full-resolution `camera.intrinsics`-ийг гүний зурагны
+  нягтралд `fx,cx` ба `fy,cy`-г тэнхлэг тус бүрээр нь масштаблана; нэг тэнхлэгийг
+  л сунгахгүй.
+- Объектын гүн: bbox-ийн төвийн 38% талбай, хүчинтэй (finite, >0,
+  0.05…20 м) утгуудын 30-р percentile. Хүчинтэй харьцаа <0.5 бол хаяна.
+- Харагдах өргөн/өндөр: bbox-ийн ирмэгүүдийг объектын гүнд back-project хийж
+  тооцно. Энэ нь **харагдах** хэмжээ; биетийн бүтэн хэмжээ биш.
+- Ruler: `(2r+1)²` цонх, `r=3`, медиан, хүчинтэй харьцаа ≥0.5; A→B Евклид зай,
+  ΔXYZ.
+- Бүх track-д EMA (alpha 0.35), том үсрэлт/эх сурвалж/ориентац солигдоход
+  түүхээс татгалзаж шинэ төлөвөөс эхэлнэ.
+- Tracker: IoU дээр суурилсан ByteTrack-style хоёр шатлалт association
+  (high→low confidence), 30 frame хүртэл lost track хадгална.
+- Snapshot JSON нь Python snapshot-той ижил түлхүүрүүдтэй:
+  `schema_version, timestamp_utc, source, mode, frame_index, objects, pairs,
+  ruler_measurements, calibrated, intrinsics, image_size, prompts,
+  depth_device, detector_device` болон Python-ийн нэмэлт талбарууд.
+  CSV нь UTF-8 BOM-той, Python-ийн баганы дарааллаар бичигдэнэ.
+
+## Мэдэгдэж буй хязгаарлалт
+
+- Хэмжилт нь камер руу харсан **харагдах** гадаргуу дээр суурилна. Битүү,
+  халхлагдсан, маш налуу, тунгалаг, толигор биет дээр алдаа ихэснэ.
+- LiDAR нь 0.05–20 м мужид; нарны гэрэл, хар гадаргуу, нимгэн биетэд
+  найдваргүй.
+- Монокуляр гүн нь өрөөний метрийн indoor model; гадаа, маш ойр, маш хол,
+  бага гэрэлд алдаатай. iOS app-ийн калибровк одоогоор нэг скаляр
+  коэффициент; desktop дээр олон зайн scale/affine профайл, тусдаа holdout
+  validation, source/resolution/model hash холболт нэмэгдсэн. Камерын
+  фокус/zoom өөрчлөгдвөл дахин хийнэ.
+- Нэг кадрт хоёр объектын хоорондын зай нь тэдгээрийн төвийн 3D цэгээр
+  тооцогдоно. Object center нь bbox төвийн цацраг дээр.
+- Snapshot PNG нь камерын дүрс дээрх overlay-г render хийнэ; Metal/ARKit
+  snapshot-ийн яг coordinate space-ийг physical device дээр шалгана.
+- Үнэгүй Apple ID-ийн provisioning 7 хоног; App Store release, cloud,
+  accounts, Android, SLAM, model training энэ ажлын хүрээнээс гадуур.
+- Моделийн лиценз: YOLO-World/Ultralytics AGPL-3.0; Depth Anything V2 Small
+  Apache-2.0 (upstream); exact checkpoint-ийн license-ийг түгээхийн өмнө
+  баталгаажуулна. Төслийн Python хэсэг нь AGPL-3.0.
+- Linux дээр Apple framework-уудыг compile хийх боломжгүй. Тиймээс
+  `OVM3DApp/` нь зөвхөн Mac дээр compile/ажиллана; эргэлзээтэй API бүрийг
+  `// VERIFY-ON-MAC` гэж тэмдэглэж, MANUAL_CHECKS.md-д оруулсан.
+
+## Алдаа засах
+
+- **"Танигчгүй" / "Гүний загваргүй"** — `scripts/fetch_models.sh --install`
+  дахин ажиллуулж, `xcodegen generate` хийнэ. `Bundle` дотор
+  `OVM3DDetector.mlmodelc`, `OVM3DDetector.labels.json`,
+  `DepthAnythingV2MetricIndoorSmall.mlmodelc` байх ёстой.
+- **Камерын зөвшөөрөл** — Settings → OV-M3D → Camera.
+- **Overlay байрлал зөрөх** — `MANUAL_CHECKS.md`-ийн orientation/letterbox
+  шалгалтыг хийнэ; Core ML output layout-ыг өөрчилсөн бол дахин экспортлоно.
+- **LiDAR ажиллахгүй** — зөвхөн LiDAR бүхий iPhone/iPad Pro дэмжинэ; бусад
+  төхөөрөмж автоматикаар монокуляр зам руу шилжинэ.
+- **Free account expired** — Xcode-оор дахин build хийж, provisioning-ыг
+  шинэчилнэ.
+
+## Лиценз ба эх сурвалж
+
+- Python OV-M3D: https://github.com/JinLight0818/OV-M3D (AGPL-3.0)
+- YOLO-World / Ultralytics: AGPL-3.0
+- Depth Anything V2: upstream Small нь Apache-2.0; exact metric checkpoint-ийн
+  license-ийг түгээхийн өмнө баталгаажуулна. Apple-ийн Core ML build нь
+  харьцангуй гүн тул ашиглагдаагүй.
+- `OVM3DCore` нь Foundation-оос өөр Apple framework импортлохгүй.
+
+---
+
+## OV-M3D Desktop: iPhone USB-C кабелиар
+
+> **UNVERIFIED:** энэ орчинд iPhone, USB-C кабель, DroidCam апп байхгүй тул
+> доорх замыг бодитоор ажиллуулж шалгаагүй. Зөвхөн командуудын syntax,
+> багцын нэр, апп-ын кодын зам болон өөр өөр fake source-уудыг тестээр
+> шалгасан. Эхний бодит шалгалтыг браузераар хийнэ.
+
+iPhone нь Linux дээр шууд UVC вебкамер болж харагддаггүй. Хамгийн бага
+өөрчлөлттэй зам нь `usbmuxd` + `iproxy`-оор iPhone дээрх DroidCam серверийн
+TCP портыг USB-ээр локал порт руу дамжуулж, одоогийн HTTP video reader-ээр
+унших юм. Энэ таамаглал нь DroidCam сервер зөвхөн Wi-Fi интерфейс биш,
+usbmuxd-ээр хүрэх порт дээр сонсож байгааг шаардана.
+
+### 1. Багц ба утасны тохиргоо
+
+Ubuntu дээр дараах багцуудыг шалгасан (энд sudo ажиллуулаагүй):
 
 ```bash
-python -m pytest -q
-python -m experiments.evaluate_results --synthetic
+sudo apt install libimobiledevice-utils libusbmuxd-tools
 ```
 
-Хиймэл жишээ `results/synthetic/` дотор тэмдэглэгээтэй гурван график ба алдааны хүснэгт гаргана. Бодит туршилтад `S` товчоор агшин авч, доорх тушаалаар файл сонгоно. Програм объектын дугаар, байрлуулалтын нэр, шугамаар хэмжсэн зай ба хэмжээг асууна. Хурдны харьцуулалтад дор хаяж 70 кадртай турших бичлэгээ `data/benchmark.mp4` нэрээр байрлуулна.
+`idevice_id` нь `libimobiledevice-utils`, `iproxy` нь `libusbmuxd-tools`
+багцад байна. `usbmuxd` нь тусдаа үйлчилгээ; ихэвчлэн аль хэдийн суусан
+байдаг. Шалгах:
 
 ```bash
-read -rp 'Хадгалсан агшны JSON файлын замыг оруулна уу. ' snapshot
-python -m experiments.collect_dataset "$snapshot"
-python -m experiments.benchmark_runtime --video data/benchmark.mp4
-python -m experiments.evaluate_results
+idevice_id -l
+systemctl status usbmuxd
 ```
 
-`data/measurements.csv` ба `data/benchmark.csv` хүснэгтэд бодит хэмжилт нэмэгдэнэ. Зайг метрээр, өргөн өндрийг сантиметрээр үнэлнэ. MAE (дундаж үнэмлэхүй алдаа), RMSE (дундаж квадрат алдааны язгуур), MAPE (хувиар илэрхийлсэн дундаж үнэмлэхүй алдаа) ба хурдны график `results/` дотор гарна. [Туршилтын журам](docs/04_experiment_protocol.md) · [Тайлангийн маягт](docs/experiment_report.md)
+Утас дээр:
 
-## Төслийн бүтэц
+1. DroidCam-ыг нээж, камерын дэлгэц бэлэн болгоно.
+2. USB-C ↔ USB-C кабелиар Ubuntu зөвт холбоно.
+3. iPhone дээр **Trust this computer / Энэ компьютерт итгэх** дарна.
+4. Утасны дэлгэцийг түгжихгүй байх; дахин холбох шаардлагатай бол кабелиа
+   салгаж залгана.
 
-| Зам | Агуулга |
-|---|---|
-| `config/` | Үндсэн тохиргоо, камерын дотоод үзүүлэлт |
-| `docs/` | Судалгаа, математик, архитектур, туршилт, нийтлэх заавар |
-| `src/app.py`, `src/cli.py` | Үндсэн програм ба монгол тусламж |
-| `src/calibration/`, `src/geometry/` | Калибровк, проекц, шүүлтүүр |
-| `src/models/` | Хөрвүүлэлт, загварын гүйцэтгэгч, илрүүлэлт, гүн |
-| `src/sensor/`, `src/viz/` | Цуваа порт, нэгтгэл, дэлгэц |
-| `firmware/`, `hardware/` | Хавтангийн програм ба хэвлэх бэхэлгээ |
-| `scripts/`, `requirements.txt` | Суулгалт, ажиллуулалт, хамаарлууд |
-| `experiments/`, `tests/` | Өгөгдөл цуглуулах, үнэлэх, автоматаар шалгах |
-| `data/`, `results/` | Оролтын хэмжилт ба туршилтын гаралт |
+Хэрэв `idevice_id -l` хоосон бол утас түгжигдсэн, Trust хийгдээгүй,
+`usbmuxd` ажиллахгүй, эсвэл цэнэглэх-only кабель байж болно. `usbmuxd`
+багцтай ирдэг udev дүрэм (`/usr/lib/udev/rules.d/39-usbmuxd.rules`) ажиллаж
+байх ёстой. Дахин холбож, `systemctl status usbmuxd`-ийг шалгана.
 
-Төслийн кодод AGPL-3.0-only (эх кодыг нээлттэй түгээх лиценз) сонгосон. Гаднаас татах сан, жингийн ашиглах нөхцөл эх үүсвэр тус бүрдээ үйлчилнэ. [Лиценз](LICENSE) · [Судалгааны тойм](docs/01_research_overview.md) · [GitHub дээр байршуулах заавар](docs/05_github_guide.md)
+### 2. Локал TCP tunnel
+
+```bash
+scripts/iphone_usb.sh [local_port] [device_port]
+# жишээ: scripts/iphone_usb.sh 4747 4747
+```
+
+Скрипт нь:
+
+- `idevice_id`, `iproxy`, `curl`-ийг шалгана; дутуу бол зөвхөн
+  `sudo apt install ...` мөрийг хэвлэнэ (өөрөө sudo ажиллуулахгүй);
+- `idevice_id -l`-ээр утас харна; хоосон бол Trust/reconnect заавар өгнө;
+- локал портын завгүй байдлыг `ss`-ээр шалгана;
+- `iproxy LOCAL DEVICE`-ийг background-д эхлүүлж, PID-ийг хадгалж,
+  EXIT/INT/TERM үед устгана;
+- `http://127.0.0.1:4747/video` руу `curl -sS -m 5 -I` хийнэ;
+- `PROBE: OK` эсвэл `PROBE: FAIL` болон боломжит шалтгааныг хэвлэнэ;
+- апп-д тавих URL-ыг хэвлээд Ctrl-C хүртэл ажиллана.
+
+DroidCam зарим тохиолдолд `HEAD` хүсэлтэд 405 буцаадаг. Тиймээс `PROBE: OK`
+боловч HTTP 2xx/3xx биш бол браузераар `GET` хийх нь шийдвэрлэх шалгалт.
+`PROBE: FAIL` үед ч iproxy ажиллаж байвал браузераар шалгаж болно.
+
+### 3. Апп дээр холбох
+
+1. `OV-M3D Desktop`-ыг нээнэ.
+2. Эх сурвалжийн **Stream preset**-оос **iPhone USB (127.0.0.1:4747)**-ыг
+   сонгоно; URL нь `http://127.0.0.1:4747/video` болж дүүрнэ.
+3. **Connect Stream** дарна.
+4. HUD дээр `Эх ... fps`, `frame age ... ms`, `drop ...` болон
+   capture/detector/depth/measure/render/E2E хугацааг харна.
+
+Wi-Fi хувилбартай харьцуулахдаа **Wi-Fi (DroidCam)** preset эсвэл Custom
+URL ашиглана. `192.168.0.224` нь тухайн утасны одоогийн Wi-Fi хаяг; IP
+өөрчлөгдвөл Custom-оор засна. Preset болон сүүлийн амжилттай URL нь
+QSettings-д хадгалагдана; URL-ийн нууц хэсгийг хадгалахгүй.
+
+### 4. Алдаа засах
+
+- **`idevice_id -l` хоосон:** утсаа нээх, Trust, өөр кабель/порт, `usbmuxd`
+  үйлчилгээ, udev rules-ийг шалгана. `iproxy`-г утасгүйгээр ажиллуулахгүй.
+- **Локал порт завгүй:** `scripts/iphone_usb.sh 4748 4747`, дараа нь апп-д
+  `http://127.0.0.1:4748/video` өгнө.
+- **`PROBE: FAIL`:** DroidCam сервер 4747-д сонсохгүй, зөвхөн Wi-Fi
+  интерфейс дээр bind хийсэн, эсвэл usbmuxd/Trust асуудалтай байж болно.
+  Браузераар шалгах; болохгүй бол доорх path B.
+- **Видео хөлдөх:** DroidCam-ыг дахин нээх, кабелиа салгаж залгах, апп-ын
+  reconnect/backoff-ыг хүлээх. Frame age өсөж байвал сервер/кабель, зөвхөн
+  inference ms өндөр байвал CPU/GPU ачаалал.
+- **GPU→CPU fallback:** HUD/status bar дахь exception текстийг харна;
+  `--diagnose` нь OpenVINO-гийн боломжит төхөөрөмжүүдийг харуулна.
+
+### 5. Path B: DroidCam client → v4l2loopback
+
+Энэ нь зөвхөн баримтжуулсан fallback; апп-ын код үүнийг автоматаар
+суулгахгүй, системийн тохиргоо өөрчлөхгүй.
+
+DroidCam-ийн албан ёсны Linux хуудаснаас баталсан зүйл
+(<https://www.dev47apps.com/droidcam/linux/>):
+
+- DroidCam Linux client нь iOS USB холболтод `usbmuxd`-тэй харилцана.
+- Linux client нь GUI эсвэл `droidcam-cli` хэлбэрээр байна.
+- Видео нь `v4l2loopback-dkms` эсвэл DroidCam-ийн `v4l2loopback-dc`
+  модулиар `/dev/video*` төхөөрөмж болно.
+
+Баталж чадаагүй зүйл: `droidcam-cli`-ийн iOS USB-ийн яг аргументын
+синтаксийг албан ёсны хуудас дээр тодорхой бичээгүй. Тиймээс энэ repo-д
+таамагласан CLI команд оруулаагүй. GUI client ашиглах нь илүү найдвартай;
+DroidCam-ийн зааврын дагуу `v4l2loopback` суулгаж, client-ыг эхлүүлсний
+дараа апп-ын **Камер** жагсаалтыг ↻ товчоор шинэчилж, нэрлэгдсэн
+`/dev/video*` төхөөрөмжийг сонгоно.
+
+Ubuntu дээр `v4l2loopback-dkms` (apt-cache-аар шалгасан) эсвэл DroidCam-ийн
+тусдаа `v4l2loopback-dc` драйверыг албан ёсны зааврын дагуу суулгана;
+`v4l-utils` нь төхөөрөмжийг шалгахад тустай. Эдгээрийг энэ repo-гийн скрипт
+суулгахгүй.
+
+Апп нь Linux дээр `cv2.CAP_V4L2`-оор нээж, MJPG, сонгосон нягтрал,
+`CAP_PROP_BUFFERSIZE=1`-ийг хүснэ; энэ нь loopback/UVC төхөөрөмжийн frame
+хуримтлалыг багасгана. `/sys/class/video4linux/*/name` байхгүй үед
+Windows/бусад системд дугаарын жагсаалт руу шилжинэ.
+
+### 6. Inference-ийн хурд: bench script
+
+```bash
+.venv-desktop/bin/python scripts/bench_pipeline.py --help
+.venv-desktop/bin/python scripts/bench_pipeline.py \
+  --image assets/docs/indoor_cup_desk.png --depth-device CPU
+.venv-desktop/bin/python scripts/bench_pipeline.py \
+  --image assets/docs/indoor_cup_desk.png --depth-device GPU
+```
+
+Скрипт нь GUIгүйгээр бодит detector/depth IR-ийг ачаалж, detector ба depth-ийг
+тусад нь дундаж/p95/ FPS-ээр хэмжинэ. Загвар байхгүй бол export командыг
+хэвлээд exit 1 болно. HUD-ийн stage timing-той хамт харвал:
+
+- зөвхөн `frame age`/`source fps` муу, inference ms хэвийн → кабель/Wi-Fi
+  эсвэл DroidCam;
+- `detector`/`depth` ms өндөр → CPU/GPU, depth interval, загварын хэмжээ;
+- GPU→CPU fallback байвал exception текстийг харна.
+
+### 7. Хурдасгах
+
+Detector-ийн хурдыг GUI-ээс эсвэл export/bench хэрэгслээр тохируулна. Бүх тоо
+нь `assets/docs/indoor_cup_desk.png` дээр 3 warmup + 50 хэмжсэн кадраар,
+`scripts/bench_pipeline.py`-аар авсан бөгөөд дэлгэрэнгүй түүхийг
+`.agent/PLANS.md`-ээс харна.
+
+| Тохиргоо | Detector mean/p95 | Depth mean/p95 | Concurrent pipeline |
+|---|---:|---:|---:|
+| CPU detector + GPU depth, алхам 1 (хуучин default) | 293.3 / 330.3 ms | 115.1 / 123.1 ms | 4.43 FPS (3 run median) |
+| GPU detector + GPU depth, алхам 1 (шинэ default) | 56.8 / 60.4 ms | 100.3 / 109.2 ms | 7.01 FPS (3 run median) |
+| CPU detector + GPU depth, алхам 2 | 145.0 / 333.1 ms | 109.3 / 120.2 ms | 7.74 FPS (3 run median) |
+
+- **Detector төхөөрөмж** — `GPU` нь хэмжилтээр detector-ийн дундаж хугацааг
+  ~5.2× бууруулсан тул default болсон (combined pipeline 4.43 → 7.01 FPS).
+  GPU дээр IR-ийн FP16 гаралт NaN болсон тул detector нь `precision: f32`
+  ашиглана; бусад машин дээр ч гаралт NaN/Inf бол CPU руу автоматаар шилжиж,
+  шалтгааныг HUD/status bar-д харуулна. GPU байхгүй бол мөн CPU fallback.
+- **Detector алхам** — 1 бол кадр бүрт бүрэн detector; 2–3 бол хооронд нь
+  ByteTrack таамаглал ажиллуулна. Таамагласан хайрцаг тасархай шар өнгөтэй,
+  JSON-д `"predicted": true` гэж хадгална. Хөдөлгөөн тасрах, prompt/эх
+  сурвалж солигдох үед дараагийн кадр заавал бүрэн detector ажиллуулна.
+- **Detector жижигрүүлэх** — 1.0 default. 0.5× нь IR-ийн 640×640 оролтыг
+  өөрчлөхгүй; combined FPS 7.23 болсон нь 7.01 медианаас тогтвортой ялгаагүй
+  тул default хэвээр.
+- **IR оролтын хэмжээ** — жижиг IR экспортлохдоо:
+
+```bash
+# Жишээ: 320×320 export; models/detector_320.xml болно
+.venv-export/bin/python -m src.models.export_openvino --only detector --imgsz 320
+
+# Боломжтой IR-үүдийг input size/precision-оор ижил зураг дээр харьцуулна
+.venv-desktop/bin/python scripts/compare_detector_sizes.py \
+  --images assets/docs --models models
+```
+
+GUI нь ачаалагдсан IR-ийн бодит оролтыг (жишээ нь `Detector: GPU · 320px`)
+HUD дээр харуулна. `--imgsz`-гүй export нь хуучин `models/detector.xml`
+замыг хэвээр ашиглана.
+
+Benchmark:
+
+```bash
+.venv-desktop/bin/python scripts/bench_pipeline.py \
+  --image assets/docs/indoor_cup_desk.png --frames 50 --warmup 3 \
+  --detector-device GPU --depth-device GPU --detector-interval 1
+.venv-desktop/bin/python scripts/bench_pipeline.py \
+  --image assets/docs/indoor_cup_desk.png --frames 50 --warmup 3 \
+  --detector-device CPU --depth-device GPU --detector-interval 2
+```
+
+### 8. Одоогийн хязгаарлалт
+
+- iPhone/USB/DroidCam/камер/дэлгэцийн зам **UNVERIFIED**; MANUAL_CHECKS.md-ийн
+  дарааллаар бодит төхөөрөмж дээр шалгана. Desktop OpenVINO CPU/GPU-ийн
+  inference тоо нь дээрх bench-ээр хэмжигдсэн.
+- DroidCam сервер usbmuxd-ээр хүрэхгүй бол path A ажиллахгүй; path B руу шилжинэ.
+- `iproxy` нь TCP proxy; video codec/FFmpeg-ийн decode хурд нь үлдэнэ.
+- GPU байхгүй эсвэл OpenVINO плагид ачаалагдахгүй бол CPU fallback; шалтгаан
+  status bar/HUD/log-д хадгалагдана.

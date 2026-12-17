@@ -1,20 +1,27 @@
 """Объект илрүүлж, камерын координатаар байрлал, зай, хэмжээг харуулна."""
 
+import json
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from itertools import combinations
-import json
 from pathlib import Path
-import time
 from uuid import uuid4
 
 import cv2
 import yaml
 
-from src.cli import ArgumentParser
 from src.calibration.camera_calibrate import rectification
-from src.geometry.spatial_3d import TrackSmoother, distance_3d, measure_object
+from src.cli import ArgumentParser
+from src.geometry.spatial_3d import (
+    STATUS_ESTIMATED,
+    STATUS_INVALID,
+    STATUS_VALIDATED,
+    TrackSmoother,
+    distance_3d,
+    measure_object_detailed,
+)
 from src.models.depth_estimator import DepthEstimator
 from src.models.detector import Detector
 from src.sensor.esp32_tof import SerialReader, ToFFusion
@@ -27,9 +34,12 @@ def save_snapshot(directory, screen, record):
     directory.mkdir(parents=True, exist_ok=True)
     base = directory / (datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid4().hex[:12])
     png, pending, output = (base.with_suffix(ext) for ext in (".png", ".tmp", ".json"))
+    record = dict(record)
+    record.setdefault("schema_version", 1)
+    record.setdefault("ruler_measurements", [])
     try:
         if not cv2.imwrite(str(png), screen):
-            raise OSError("Агшны зураг хадгалагдсангүй.")
+            raise OSError("Агшны зураг хадлагдсангүй.")
         pending.write_text(json.dumps(record, ensure_ascii=False, indent=2, allow_nan=False),
                            encoding="utf-8")
         pending.replace(output)
@@ -41,27 +51,75 @@ def save_snapshot(directory, screen, record):
     return output
 
 
-def measure(detections, depth, k, smoothing, sampling):
-    objects, measurements = [], {}
+def measure(detections, depth, k, smoothing, sampling, *, calibrated=False,
+            profile_validated=False, relative_uncertainty=0.0,
+            depth_age_frames=None, source="monocular_depth"):
+    """Detections-ийг гүнээс хэмжиж, valid/invalid бүх объектыг status-тай буцаана."""
+    objects, measurements, qualities = [], {}, {}
     for det in detections:
-        value = measure_object(depth, det.box, k, **sampling)
-        if value is None:
-            continue
         track_id = int(det.track_id)
+        detailed = measure_object_detailed(
+            depth, det.box, k, **sampling, calibrated=calibrated,
+            profile_validated=profile_validated,
+            relative_uncertainty=relative_uncertainty)
+        base = {
+            "track_id": track_id, "label": det.label,
+            "confidence": float(det.confidence),
+            "box": list(map(float, det.box)),
+            "predicted": bool(getattr(det, "predicted", False)),
+            "source": source,
+            "depth_age_frames": depth_age_frames,
+        }
+        if detailed is None:
+            objects.append({
+                **base,
+                "xyz_m": None, "distance_m": None,
+                "width_cm": None, "height_cm": None,
+                "valid": False, "status": STATUS_INVALID,
+                "reason": "Хүчинтэй гүний түүвэр хүрэлцэхгүй эсвэл ROI хүчингүй",
+                "uncertainty_m": None, "valid_ratio": 0.0,
+                "sample_count": 0, "spread_m": None,
+            })
+            continue
+        value, quality = detailed
         m = smoothing.update(track_id, value)
         measurements[track_id] = m
-        objects.append(dict(track_id=track_id, label=det.label, confidence=float(det.confidence),
-                            box=list(map(float, det.box)), xyz_m=[m.x, m.y, m.z],
-                            distance_m=m.distance_m, width_cm=m.width_cm, height_cm=m.height_cm))
+        qualities[track_id] = quality
+        objects.append({
+            **base,
+            "xyz_m": [m.x, m.y, m.z],
+            "distance_m": m.distance_m, "width_cm": m.width_cm,
+            "height_cm": m.height_cm,
+            "valid": True, "status": quality.status, "reason": quality.reason,
+            "uncertainty_m": quality.uncertainty_m,
+            "uncertainty_width_cm": quality.uncertainty_width_cm,
+            "uncertainty_height_cm": quality.uncertainty_height_cm,
+            "valid_ratio": quality.valid_ratio,
+            "sample_count": quality.sample_count,
+            "spread_m": quality.spread_m,
+            "depth_age_frames": depth_age_frames,
+        })
     smoothing.retain([d.track_id for d in detections])
-    pairs = [dict(ids=[a, b], distance_m=distance_3d(measurements[a], measurements[b]))
-             for a, b in combinations(measurements, 2)]
+    pairs = []
+    for a, b in combinations(measurements, 2):
+        first, second = measurements[a], measurements[b]
+        distance = distance_3d(first, second)
+        qa, qb = qualities[a], qualities[b]
+        status = (STATUS_VALIDATED if qa.status == STATUS_VALIDATED
+                  and qb.status == STATUS_VALIDATED else STATUS_ESTIMATED)
+        pairs.append({
+            "ids": [a, b], "distance_m": distance,
+            "uncertainty_m": float((qa.uncertainty_m ** 2 + qb.uncertainty_m ** 2) ** 0.5),
+            "status": status, "valid": True,
+            "reason": "" if status == STATUS_VALIDATED else (
+                qa.reason if qa.status != STATUS_VALIDATED else qb.reason),
+        })
     return objects, pairs
 
 
 def run(config, source):
     camera = isinstance(source, int)
-    intrinsics = yaml.safe_load(Path(config["intrinsics"]).read_text())
+    intrinsics = yaml.safe_load(Path(config["intrinsics"]).read_text(encoding="utf-8"))
     if not intrinsics.get("calibrated", False):
         print("Камерын дотоод үзүүлэлтийг ойролцоолсон. Тоон үнэлгээний өмнө калибровк хийнэ үү.")
     with ExitStack() as stack:
@@ -95,7 +153,7 @@ def run(config, source):
             start = time.monotonic()
             ok, frame = capture.read()
             captured = time.monotonic()
-            stamp = datetime.now(timezone.utc).isoformat()
+            stamp = datetime.now(UTC).isoformat()
             if not ok:
                 if index == 0:
                     raise ValueError("Эхний кадрыг уншиж чадсангүй.")
@@ -142,19 +200,19 @@ def run(config, source):
                 except (ValueError, OSError, RuntimeError, EOFError) as exc:
                     print(f"Ангилал солих хүсэлт биелсэнгүй. {exc}")
             if key in (ord("s"), ord("S")):
-                record = dict(timestamp_utc=stamp, source=source, mode=mode, frame_index=index,
-                              objects=objects, pairs=pairs, calibrated=intrinsics.get("calibrated", False),
-                              intrinsics=dict(fx=k.fx, fy=k.fy, cx=k.cx, cy=k.cy),
-                              image_size=[w, h], prompts=list(detector.prompts),
-                              depth_device=estimator.device, detector_device=detector.device,
-                              depth_frame_index=estimator.last_frame_index,
-                              sensor=packet.sensor if packet else None,
-                              tof_seq=packet.seq if packet else None,
-                              tof_age_ms=(captured - packet.received_at) * 1000 if packet else None,
-                              tof_status=list(packet.status) if packet else None,
-                              depth_every_n_frames=config["depth"]["depth_every_n_frames"],
-                              scale=fusion.scale if mode == "fusion" else 1.0,
-                              shift_m=fusion.shift if mode == "fusion" else 0.0)
+                record = {"timestamp_utc": stamp, "source": source, "mode": mode, "frame_index": index,
+                              "objects": objects, "pairs": pairs, "calibrated": intrinsics.get("calibrated", False),
+                              "intrinsics": {"fx": k.fx, "fy": k.fy, "cx": k.cx, "cy": k.cy},
+                              "image_size": [w, h], "prompts": list(detector.prompts),
+                              "depth_device": estimator.device, "detector_device": detector.device,
+                              "depth_frame_index": estimator.last_frame_index,
+                              "sensor": packet.sensor if packet else None,
+                              "tof_seq": packet.seq if packet else None,
+                              "tof_age_ms": (captured - packet.received_at) * 1000 if packet else None,
+                              "tof_status": list(packet.status) if packet else None,
+                              "depth_every_n_frames": config["depth"]["depth_every_n_frames"],
+                              "scale": fusion.scale if mode == "fusion" else 1.0,
+                              "shift_m": fusion.shift if mode == "fusion" else 0.0}
                 save_snapshot(config["snapshot_dir"], screen, record)
             index += 1
 
@@ -165,7 +223,7 @@ def main():
                         help="тохиргооны файл")
     parser.add_argument("--source", help="камерын дугаар эсвэл бичлэгийн зам")
     args = parser.parse_args()
-    config = yaml.safe_load(args.config.read_text())
+    config = yaml.safe_load(args.config.read_text(encoding="utf-8"))
     source = args.source if args.source is not None else config["source"]
     if isinstance(source, str) and source.isdecimal():
         source = int(source)
