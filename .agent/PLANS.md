@@ -255,8 +255,9 @@ ToF, export, UI болон Swift parity нэмэгдсэн.
       сонголт нэмэгдсэн. `swift test`: 94 passed.
 - [x] **M14 Verification.** 177 Python тест, ruff clean, self-test OK,
       real webcam 12 s, real-model UI E2E, model parity, benchmark 3×3,
-      `python -m build` OK; frozen PyInstaller UNVERIFIED (libpython shared
-      library байхгүй).
+      `python -m build` OK; локал frozen PyInstaller UNVERIFIED (libpython
+      shared library байхгүй), харин GitHub CI Windows frozen build +
+      self-test PASS; PR #1 CI (Ubuntu/Windows/Swift) PASS (run 50030370725).
 
 ## 2026-12-17 benchmark raw (50 frames, 3 warmup, 3 repeat)
 

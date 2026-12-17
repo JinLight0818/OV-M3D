@@ -39,3 +39,7 @@ Branch `feat/measurement-quality-calibration` (base `iphone-app` @ `87d2db3`).
 | `6c403f8` | `feat(ui): add calibration wizard, multi-point scale dialog and quality status` |
 | `b2fcd53` | `feat(swift): add shared fixture parity and multi-point calibration` |
 | `15d3e8b` | `docs: document measurement quality, calibration workflow and verification` |
+| `a704a72` | `ci: add X11 Qt libs, Windows file lock fallback and Linux Swift job` |
+| `e9af641` | `ci: force UTF-8 Python output and skip bash helper tests without bash` |
+| `e580117` | `test: skip bash helper contract on Windows` |
+| `8c06555` | `fix(ui): tolerate Windows temp cleanup during synthetic self-test` |

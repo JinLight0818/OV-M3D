@@ -173,7 +173,8 @@ GPU байхгүй эсвэл GPU гаралт NaN/Inf бол OpenVINO авто�
 | Benchmark GPU/GPU int1 median | 5.31 FPS (detector 75.6 ms, depth 139.3 ms; load ~9) |
 | Benchmark GPU/GPU int2 median | 7.35 FPS (detector 31.7 ms, depth 110.8 ms) |
 | Benchmark CPU/GPU int1 median | 3.01 FPS (detector 294.2 ms, depth 123.1 ms) |
-| Frozen PyInstaller | UNVERIFIED — `libpython3.12.so.1.0` байхгүй (static Python) |
+| Frozen PyInstaller | Локал Linux UNVERIFIED (`libpython3.12.so.1.0` байхгүй); Windows CI build + self-test PASS (run 50030370725) |
+| GitHub CI PR #1 | Ubuntu 24.04, Windows, Swift-core бүгд PASS (run 50030370725) |
 
 ## Ground-truth accuracy
 

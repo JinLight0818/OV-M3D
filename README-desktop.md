@@ -260,7 +260,8 @@ QT_QPA_PLATFORM=offscreen .venv-desktop/bin/ov-m3d-desktop --self-test
 | Real webcam `/dev/video0` (HP True Vision HD, 640×480@30, 12 s live pipeline, offscreen) | 288 frame, display 28.9 FPS, source 30 FPS, drop 0, GPU detector/depth, fallback 0; линз хаалттай (mean 1.7) тул объект 0 |
 | Real-model UI E2E (`assets/docs/indoor_cup_desk.png`, offscreen) | 3 объект (`cup`, `phone`, `laptop`) `ESTIMATED` + uncertainty, snapshot JSON/PNG бичигдсэн |
 | `python -m build` | sdist + wheel OK |
-| Frozen PyInstaller desktop | **UNVERIFIED**: системийн Python 3.12 static (`libpython3.12.so.1.0` байхгүй) тул PyInstaller энэ машин дээр бүтээсэнгүй |
+| GitHub CI PR #1 (`50030370725`) | Ubuntu 24.04, Windows, Swift-core бүгд **pass** |
+| Frozen PyInstaller desktop | Локал Linux: **UNVERIFIED** (системийн Python 3.12 static, `libpython3.12.so.1.0` байхгүй). GitHub CI Windows job: build + `--self-test` **pass** (run `50030370725`) |
 
 Хурдны хэмжилт (50 frame, 3 warmup, 3 repeat, `scripts/bench_pipeline.py`,
 `assets/docs/indoor_cup_desk.png`; энэ ажиллуулалтын үед систем load average
