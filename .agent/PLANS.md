@@ -294,3 +294,84 @@ CPU/GPU interval=1: detector 269.80/357.73 ms, depth 120.20/132.91 ms, combined 
   PyTorch HF checkpoint parity (HF cache хоосон) — UNVERIFIED.
 - Webcam `/dev/video0` ажилласан (640×480@30, 12 s, 288 frame, drop 0) боловч
   линз хаалттай (mean 1.7) тул detection/accuracy хэмжих боломжгүй.
+
+---
+
+# 2026-12-17 — Бодит TUM RGB-D видео benchmark, calibration, demo
+
+Салбар `feat/measurement-quality-calibration`, base `e7f4bbd` дээр нэмэгдсэн.
+Production inference model/config өөрчлөөгүй; benchmark/calibration/demo
+хэрэгсэл, range-aware measurement status, tests нэмэгдсэн.
+
+## Протокол (үр дүнгээс өмнө түгжсэн)
+
+- `data/benchmark/protocol.json` (locked=true) ба `video_manifest.json`:
+  - TUM RGB-D freiburg1_desk (CC BY 4.0, sha256 e983d683…): calibration
+    first 70% (82 frame), validation last 30% (36 frame), every-5th
+    associated RGB-depth pair (Δt ≤ 0.02 s).
+  - TUM freiburg1_desk2 (sha256 a569e4cb…): final holdout 127 frame.
+  - Reference: 16-bit PNG/5000 м, registered RGB; valid mask 0.3–5.0 м;
+    prediction finite>0; coverage = evaluated/reference-valid.
+  - RGB-only inference; reference depth зөвхөн eval/fit/visualization.
+  - ARKitScenes 3DOD NOT_APPLICABLE (label mismatch, 623.4 GB);
+    OVM3D-Det reference only; challenge fair_walk (CC BY 2.0) qualitative/perf.
+
+## Хийсэн
+
+- [x] `scripts/rgbd_benchmark.py`: association, contiguous split, masks,
+      depth metrics/bins/coverage, profile fit (scale vs affine, Huber,
+      selection on validation), holdout run, object ROI proxy, plots.
+- [x] `scripts/make_demo.py`: 3-panel MP4 + comparison PNG + GIF, decode check.
+- [x] `scripts/ui_video_check.py`: real MainWindow offscreen on TUM video,
+      profile apply, interactions, timings/RSS/cleanup.
+- [x] `scripts/calibrate_scale.py`, `capture_scale_samples.py` (өмнөх), plus
+      range-aware status: `usable_range_m` гадуур `ESTIMATED (extrapolation)`.
+- [x] Tests: `tests/test_rgbd_benchmark.py` (6), range/extrapolation test;
+      нийт Python 184, Swift 94.
+
+## Гол үр дүн (holdout desk2, 127 frame, 29,184,389 pixel)
+
+- Calibration fit (desk): affine a=0.787514, b=-0.235202 m; train RMSE
+  251.0 мм; validation RMSE 244.0 мм, MAE 183.5 мм, p95 474.8 мм,
+  bias -3.0 мм; usable range 0.491–3.884 м; extrapolation=true.
+- Holdout baseline → final: bias +535.7 → -89.1 мм; MAE 560.5 → 207.5 мм;
+  RMSE 619.4 → 305.3 мм; median abs 555.4 → 142.0 мм; p95 981.9 → 652.4 мм;
+  Emax 3091.6 → 2742.6 мм; coverage 100% → 100%.
+- 3–5 м bin: MAE 554.7 → 748.7 мм (муудсан; affine extrapolation).
+- Object proxy holdout: laptop 45 box/43 valid/9 track; baseline MAE 515.1 мм
+  → final 208.1 мм; validation desk 21 box (laptop17, cup3, phone1).
+  Detection precision/recall/3D AP NOT_APPLICABLE (annotationгүй).
+- Real TUM video perf (50 frame, 3 warmup, 3 repeat, load ~6–7.7):
+  GPU/GPU int1 6.08 FPS median (det 65.97/78.66 ms, depth 120.71/133.89 ms);
+  GPU/GPU int2 6.13 FPS (det 57.48/80.17, depth 121.05/149.62);
+  CPU/GPU int1 3.22 FPS (det 283.63/377.83, depth 113.76/132.61).
+- Real MainWindow offscreen 14.07 s: 420 frame, display 31.2 FPS, source 30,
+  drop 0, paired 63, measurement 4.48 FPS, E2E 205.0/281.1 ms, RSS 531.8 MB,
+  first measurement 0.788 s; pause/resume/seek/step OK; threads stopped.
+- Demo: `results/demo/ovm3d_reference_demo.mp4` 1920×540@10fps 127 frame
+  12.7 s, decode 127/127; `comparison.png`, `preview.gif` 2.1 MB.
+- Challenge fair_walk: 184 frame decode; 19 sampled frame-д label илрээгүй;
+  combined 6.15/5.34/5.33 FPS.
+
+## Decision log
+
+- Affine profile сонгосон (validation RMSE 294.7 → 244.0 мм).
+- 3–5 м-д муудсан тул production-д range-aware status нэмсэн; профилийг
+  range-ээр таслахгүй (validation-д хангалттай нотолгоо байхгүй), харин
+  extrapolation-ийг ESTIMATED гэж тодорхой харуулна.
+- `percentile: 30` (p30) production default хэвээр: p50 нь reference ROI
+  median-тай харьцуулахад байгалиасаа давуу; annotationгүй тул өөрчлөхгүй.
+- Detector threshold/NMS өөрчлөхгүй: TUM-д annotationгүй; overlapping laptop
+  box-ийг failure жишээ болгон хадгалсан.
+- Model/config/precision өөрчлөхгүй; speed хэмжилт нь одоогийн GPU f32 +
+  GPU depth baseline.
+
+## UNVERIFIED / blockers
+
+- Физик ruler/reference-тэй метрийн нарийвчлал; TUM Kinect нь reference
+  боловч physical truth биш.
+- TUM detector precision/recall/AP, 3D IoU/AP; tracking ID switch GT.
+- ARKitScenes 3DOD бүрэн evaluate (label mismatch).
+- 30 мин run, thermal, physical display, iPhone/USB/DroidCam, ESP32 ToF.
+- Linux frozen PyInstaller (static system Python libpython байхгүй); Windows CI
+  frozen build pass хэвээр.

@@ -195,3 +195,78 @@ model/geometry regression тестүүд. UI/export нь бодит калибр
   compile/device.
 - Frozen PyInstaller package (static system Python).
 - PyTorch HF checkpoint vs OpenVINO parity (HF cache хоосон, татах шаардлагатай).
+
+---
+
+# 2026-12-17 — TUM RGB-D бодит видео benchmark
+
+## Товч дүгнэлт
+
+TUM RGB-D freiburg1_desk дээр monocular depth-ийн calibration (RGB-only
+inference) хийж, тусдаа validation-аар affine профайл сонгоод, өөр бичлэг
+freiburg1_desk2 holdout дээр baseline-тай харьцуулсан. Holdout MAE
+**560.5 мм → 207.5 мм (-63%)**, RMSE **619.4 → 305.3 мм (-51%)**, coverage
+**100% хэвээр**. 3–5 м bin-д affine extrapolation муудсан (554.7 → 748.7 мм)
+тул UI/status-д хүчинтэй мужнаас гадуурх хэмжилтийг `ESTIMATED
+(extrapolation)` болгож, `VALIDATED` гэж харуулахгүй болгосон.
+
+## Эх сурвалж ба split
+
+- `data/benchmark/protocol.json` (locked) ба `video_manifest.json`:
+  desk (CC BY 4.0) calibration 82 frame + validation 36 frame; desk2 holdout
+  127 frame; every 5th associated pair (Δt ≤ 20 ms); reference PNG/5000 m,
+  mask 0.3–5.0 m; model-д зөвхөн RGB.
+- ARKitScenes 3DOD: label (`cup/phone/laptop` байхгүй) ба 623.4 GB хэмжээгээр
+  NOT_APPLICABLE. OVM3D-Det demo: reference only. Challenge: `fair_walk.webm`
+  (CC BY 2.0), annotationгүй, qualitative/perf.
+
+## Baseline vs final (holdout desk2)
+
+| Metric | Baseline raw | Final affine | Change |
+|---|---:|---:|---:|
+| Bias | +535.7 мм | -89.1 мм | |bias| 6.0× бага |
+| MAE | 560.5 мм | 207.5 мм | -63% |
+| RMSE | 619.4 мм | 305.3 мм | -51% |
+| Median abs | 555.4 мм | 142.0 мм | -74% |
+| p95 | 981.9 мм | 652.4 мм | -34% |
+| Emax | 3091.6 мм | 2742.6 мм | -11% |
+| Coverage | 100.0% | 100.0% | ижил |
+
+- Fit: desk calibration 32,800 obs; validation 14,400 obs. Scale a=0.66019
+  val RMSE 294.7 мм; affine a=0.787514, b=-0.235202 м val RMSE 244.0 мм,
+  MAE 183.5 мм, p95 474.8 мм, bias -3.0 мм → affine сонгосон.
+- Holdout bin MAE (мм): 0.3–0.5: 564.7→106.5; 0.5–1: 548.3→132.6;
+  1–2: 558.1→201.0; 2–3: 611.9→394.7; 3–5: 554.7→748.7 (муудсан).
+- Object ROI proxy (annotationгүй): holdout laptop 45 box/43 valid/9 track,
+  MAE 515.1→208.1 мм, p95 860.8→494.5 мм. Detection precision/recall/F1,
+  3D IoU/AP: NOT_APPLICABLE.
+
+## Гүйцэтгэл ба UI
+
+- TUM RGB видео (640 frame 640×480@30fps, 50 measured frames, 3 warmup,
+  3 repeat, load ~6.1–7.7): GPU/GPU int1 median 6.08 FPS (det 65.97/78.66 ms,
+  depth 120.71/133.89 ms); GPU/GPU int2 6.13 FPS; CPU/GPU int1 3.22 FPS.
+- Real MainWindow offscreen 14.07 s TUM видео: 420 frame, display 31.2 FPS,
+  source 30 FPS, drop 0, paired 63 frame (4.48 measurement FPS), E2E
+  205.0/281.1 ms, frame age 313 ms, RSS 531.8 MB, first measurement 0.788 s,
+  pause/resume/seek0/step1 OK, threads stopped. Offscreen ≠ physical display.
+- Demo: `results/demo/ovm3d_reference_demo.mp4` (1920×540@10fps, 127 frame,
+  12.7 s, decode 127/127), `comparison.png`, `preview.gif` (2.1 MB).
+- Challenge fair_walk: 184 frame decode; 19 sampled frame-д label 0;
+  combined 6.15/5.34/5.33 FPS.
+
+## Тест ба CI
+
+- Python: **184 passed**; ruff clean; Swift: **94 passed**.
+- Шинэ: `tests/test_rgbd_benchmark.py` (association, split, masks/metrics,
+  manifest/protocol), range/extrapolation test.
+- CI/PR: энэ шатны commit push дараа PR #1 шинэчлэгдэнэ; эцсийн run-ийг
+  commit log/PR-ээс үзнэ.
+
+## UNVERIFIED
+
+- Физик ruler/reference-тэй метрийн нарийвчлал (TUM Kinect нь reference,
+  physical ground truth биш).
+- Detector annotation/GT, 3D box AP, tracking ID-switch GT.
+- ARKitScenes 3DOD, 30 мин/thermal, physical display, iPhone/USB/DroidCam,
+  ESP32 ToF, Linux frozen build.

@@ -460,3 +460,49 @@ camera/display.
       Python 3.12 эсвэл Windows CI дээр `python scripts/build_desktop.py
       --out frozen-dist --self-test` ажиллуулж, гарсан executable дээр
       `--self-test`, `--diagnose` шалгана.
+
+## 13. Real-video TUM RGB-D benchmark ба demo (2026-12-17)
+
+`// UNVERIFIED` — automated/offscreen болон энэ машин дээрх TUM RGB-D
+туршилт; доорх физик reference, бодит дэлгэц/камер, 30 минутын run хэрэглэгч
+өөрөө батална.
+
+- [ ] **TUM дахин татах ба hash.** `data/benchmark/video_manifest.json`-ийн
+      `download_instructions`-ийг ажиллуулж, `sha256sum` нь
+      `e983d683…` (desk) ба `a569e4cb…` (desk2)-тэй таарч байгааг шалгана.
+      `data/benchmark/raw/` Git-д орохгүй (`.gitignore`).
+- [ ] **Protocol хөндөхгүй.** `data/benchmark/protocol.json`-ийг өөрчлөхгүй;
+      calibration=desk first 70% (82 frame), validation=desk last 30%
+      (36 frame), holdout=desk2 (127 frame). Reference depth-г model-ийн оролт,
+      scale lookup, runtime validity болгон ашиглахгүй.
+- [ ] **Baseline/final reproduce.** `README-desktop.md` дахь `rgbd_benchmark.py`
+      командуудыг дараалан ажиллуулж, `results/benchmark/final_metrics.json`-ийг
+      харьцуулна. Хүлээгдэж буй (recorded): holdout 29,184,389 pixel,
+      coverage 100%, baseline MAE 560.5 мм → final 207.5 мм; RMSE 619.4 → 305.3 мм.
+      GPU/load өөр бол latency өөр байж болно; accuracy нь ижил байх ёстой.
+- [ ] **3–5 м extrapolation.** `accuracy_vs_distance.png` болон final per-frame
+      bin-д 3–5 м-д final MAE 748.7 мм (baseline 554.7 мм) болж муудсаныг харна.
+      Профайлын usable range 0.491–3.884 м; гадуурх хэмжилт UI-д `ESTIMATED
+      (extrapolation)` гэж гарах ёстой (`test_measurement_outside_profile_usable_range_is_estimated_extrapolation`).
+- [ ] **Demo decode ба харагдац.** `results/demo/ovm3d_reference_demo.mp4`-ийг
+      VLC/ffplay-ээр бүрэн тоглуулж, 127 frame, 1920×540, 10 fps, 12.7 s,
+      3 panel (RGB+overlay, predicted depth, GT Kinect) зөв харагдаж байгааг
+      шалгана. `ffprobe` болон OpenCV decode 127/127 болсон. GIF preview-г
+      хэт том эсвэл тасарсан эсэхийг шалгана.
+- [ ] **Бодит дэлгэц дээр UI.** Offscreen тест нь physical display биш.
+      TUM RGB видео (эсвэл `data/benchmark/video/tum_freiburg1_desk2_rgb_30fps.mp4`)-г
+      `ov-m3d-desktop` дээр нээж, Side-by-Side, pause/resume/seek/step,
+      snapshot/CSV/JSON, Record товч, HUD display/measurement FPS, `хуучирсан
+      (N кадр)` төлөв, object table `±` uncertainty-г нүдээр шалгана.
+- [ ] **Бодит reference accuracy.** TUM Kinect нь reference боловч физик
+      хэмжилт биш. Туузаар хэмжсэн target/object-той харьцуулж G3–G10-ийн
+      MAE/RMSE/p95/Emax/coverage-г тусад нь бүртгэнэ; одоогоор UNVERIFIED.
+- [ ] **Challenge видео.** `assets/samples/video/fair_walk.webm` (CC BY 2.0,
+      184 frame) бүрэн decode; 19 sampled frame-д `cup/phone/laptop` илрээгүй.
+      Гадаа/гэрэлтүүлэг/өөр объектод detector-ийн бодит recall-г annotationгүй
+      тул батлахгүй.
+- [ ] **Урт хугацаа ба thermal.** 30 минут тасралтгүй, source switch ≥20,
+      record/export-той ачаалалд memory growth/thermal/deadlock шалгана.
+      Одоогийн хамгийн урт offscreen run: 14.07 s (420 frame, RSS 531.8 MB).
+- [ ] **CI.** PR #2 (эсвэл шинэ PR) дээр Ubuntu/Windows/Swift job pass эсэхийг
+      шалгана; TUM raw dataset/модель CI-д татахгүй (offline fixtures л).

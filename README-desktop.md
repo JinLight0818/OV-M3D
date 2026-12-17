@@ -248,7 +248,7 @@ QT_QPA_PLATFORM=offscreen .venv-desktop/bin/ov-m3d-desktop --self-test
 
 | Шалгалт | Үр дүн |
 |---|---|
-| Python тест | **177 passed** (`QT_QPA_PLATFORM=offscreen`) |
+| Python тест | **184 passed** (`QT_QPA_PLATFORM=offscreen`, шинэ benchmark/quality тесттэй) |
 | Ruff | clean |
 | Swift `OVM3DCore` XCTest (Linux Swift 6.1.2) | **94 passed**, 0 failure |
 | `ov-m3d-desktop --self-test` | ViewTransform, MainWindow, Detector (CPU), Depth OK |
@@ -278,6 +278,167 @@ QT_QPA_PLATFORM=offscreen .venv-desktop/bin/ov-m3d-desktop --self-test
 хугацааны 30 минут, thermal, DroidCam/iPhone USB, ESP32 ToF, бодит
 reference-тэй метрийн нарийвчлал (G3–G10) энэ орчинд **UNVERIFIED**;
 `MANUAL_CHECKS.md`-ийн 12-р хэсэгт алхам байна.
+
+## Бодит бичлэгээр benchmark: TUM RGB-D (2026-12-17)
+
+### Эх сурвалж, протокол, split
+
+- Үндсэн RGB-D sequence: **TUM RGB-D freiburg1_desk** (CC BY 4.0, Sturm et al. IROS 2012,
+  640×480, RGB 613 frame, depth 595 frame, ~20.4 s) — calibration + validation.
+- Final holdout: **TUM RGB-D freiburg1_desk2** (ижил лиценз, RGB 640, depth 639,
+  ~21.3 s) — өөр бичлэг/өнцөг; fit, threshold, profile сонголтод ашиглаагүй.
+- ARKitScenes 3DOD: **NOT_APPLICABLE** — 3DOD ангилалд `cup/phone/laptop` байхгүй,
+  нийт 623.4 GB тул татаагүй (manifest-д бүртгэсэн).
+- OVM3D-Det demo: зөвхөн visualization reference; reference depth/annotation
+  байхгүй тул metric-д ашиглаагүй.
+- Challenge: `assets/samples/video/fair_walk.webm` (CC BY 2.0, 184 frame,
+  1920×1080@23.976, 7.723 s) — гадаа, өөр гэрэлтүүлэг; supported label-ийн
+  annotation байхгүй тул зөвхөн decode/latency/qualitative.
+- Бүртгэл: `data/benchmark/video_manifest.json`, `data/benchmark/protocol.json`
+  (туршилтын өмнө түгжсэн). Archive SHA-256:
+  desk `e983d6830916e66d…`, desk2 `a569e4cb453a3cd9…`.
+- RGB-depth timestamp association: max Δt 0.02 s, nearest unique; frame selection
+  every 5th associated pair; desk-ийн эхний 70% (82 frame) calibration, сүүлийн
+  30% (36 frame, contiguous) validation; desk2-ийн 127 frame бүхэлдээ holdout.
+- Reference convention: TUM 16-bit PNG / 5000 = axial Z метр, OpenNI-ээр RGB-д
+  pre-registered, 0 = missing; valid reference mask `0.3 ≤ ref ≤ 5.0 м`;
+  prediction valid `finite & > 0`; coverage = evaluated / reference-valid pixels.
+  Model inference **зөвхөн RGB** авна; Kinect depth нь зөвхөн evaluator/calibration
+  fit/visualization-д ашиглагдана.
+- TUM intrinsics: fx=517.3, fy=516.5, cx=318.6, cy=255.3; distortion
+  `[0.2624,-0.9531,-0.0054,0.0026,1.1633]` (pixelwise depth харьцуулалтад
+  undistort хийгээгүй; depth нь raw RGB-д registered).
+
+### Depth нарийвчлал: baseline vs final (holdout desk2, 127 frame)
+
+Calibration fit (desk calibration 82 frame, 32,800 sampled pixel pair):
+`scale a=0.66019` (validation RMSE 294.7 мм) ба `affine a=0.787514, b=-0.235202 м`
+(validation RMSE 244.0 мм, MAE 183.5 мм, p95 474.8 мм, bias -3.0 мм) хоёроос
+validation-д ≥5% сайжирсан **affine** сонгогдсон. `extrapolation: true`,
+usable range 0.491–3.884 м; профиль ID `1bb6be846a87e2d9`, модель hash
+`876febbac26e…`.
+
+| Holdout desk2 (29,184,389 evaluated pixel, coverage 100%) | Baseline (raw) | Final (affine profile) | Өөрчлөлт |
+|---|---:|---:|---:|
+| Bias | +535.7 мм | -89.1 мм | |bias| 6.0× бага |
+| MAE | 560.5 мм | 207.5 мм | -63% |
+| RMSE | 619.4 мм | 305.3 мм | -51% |
+| Median abs | 555.4 мм | 142.0 мм | -74% |
+| p95 | 981.9 мм | 652.4 мм | -34% |
+| Emax | 3091.6 мм | 2742.6 мм | -11% |
+| Coverage | 100.0% | 100.0% | ижил (pixel drop хийгээгүй) |
+
+Distance bin (MAE, мм; holdout):
+
+| Reference bin | Baseline | Final | Тэмдэглэл |
+|---|---:|---:|---|
+| 0.3–0.5 м (n=182,979) | 564.7 | 106.5 | сайжирсан |
+| 0.5–1.0 м (n=11,611,196) | 548.3 | 132.6 | сайжирсан |
+| 1.0–2.0 м (n=13,346,146) | 558.1 | 201.0 | сайжирсан |
+| 2.0–3.0 м (n=3,431,666) | 611.9 | 394.7 | сайжирсан |
+| 3.0–5.0 м (n=612,402) | 554.7 | **748.7** | **муудсан — extrapolation** |
+
+3–5 м-д affine профиль хэт засвар хийж байгааг holdout харуулсан; профиль
+`extrapolation: true`, usable range 0.49–3.88 м гэж тэмдэглэгдсэн бөгөөд
+UI нь энэ мужаас гадуурх хэмжилтийг `STALE/ESTIMATED` биш **ESTIMATED
+(extrapolation)** + шалтгаантай болгож, `VALIDATED` болгохгүй. Иймд TUM
+holdout дээр 3–5 м-ийн үр дүнг сайжирсан гэж тайлагнахгүй.
+
+### Object ROI proxy (TUM-д annotation байхгүй)
+
+- Holdout desk2: detector зөвхөн `laptop` илрүүлсэн (127 frame-д 45 box,
+  9 track, 43 valid measurement). ROI distance error (model vs Kinect ROI
+  median): baseline MAE 515.1 мм, p95 860.8 мм → final MAE 208.1 мм,
+  p95 494.5 мм. Энэ нь detection accuracy биш, ROI-level proxy.
+- Validation desk: 21 box (laptop 17, cup 3, phone 1), 20 valid; final ROI MAE
+  195.5 мм. `p30` (production) vs `p50` estimator: validation 195.5 vs 187.6 мм;
+  reference нь ROI median байгаа тул энэ харьцуулалт p50-д бага зэрэг тавигддаг;
+  бие даасан object annotationгүй тул production default `percentile: 30`-ыг
+  өөрчлөөгүй.
+- TUM-д `cup/phone/laptop` annotation байхгүй тул detection precision/recall/F1,
+  3D IoU/3D AP нь **NOT_APPLICABLE**; z-depth, Euclidean range, bbox median
+  depth, физик хэмжээ нь тусдаа хэмжигдэхүүн хэвээр.
+- Failure ажиглалт: laptop дээр overlapping 2 box/track (#26, #52) давхардаж
+  харагдсан; annotationгүй тул threshold/NMS-ийг сохроор өөрчлөөгүй, regression
+  fixture болгон demo frame-д хадгалсан.
+
+### Гүйцэтгэл (бодит TUM видео, OpenVINO, 50 frame, 3 warmup, 3 repeat)
+
+`scripts/bench_pipeline.py --video data/benchmark/video/tum_freiburg1_desk2_rgb_30fps.mp4`
+(640 frame, 640×480@30fps TUM RGB-ээс үүсгэсэн local видео; load average
+~6.1–7.7, өөр training process ажиллаж байсан):
+
+| Detector | Depth | Detector interval | Detector mean / p95 | Depth mean / p95 | Combined median |
+|---|---|---:|---:|---:|---:|
+| GPU f32 | GPU | 1 | 65.97 / 78.66 ms | 120.71 / 133.89 ms | **6.08 FPS** (6.19, 6.08, 5.50) |
+| GPU f32 | GPU | 2 | 57.48 / 80.17 ms | 121.05 / 149.62 ms | **6.13 FPS** (6.13, 5.96, 6.19) |
+| CPU | GPU | 1 | 283.63 / 377.83 ms | 113.76 / 132.61 ms | **3.22 FPS** (3.38, 3.22, 2.86) |
+
+- Depth-only holdout run (GPU): baseline p50 111.9 ms / p95 132.4 ms,
+  processed 4.54 FPS; final p50 114.7 ms / p95 129.3 ms, processed 4.10 FPS
+  (profile application нь latency-д бараг нөлөөгүй; ялгаа нь load noise).
+- Real `MainWindow` offscreen (14.07 s, real worker thread, GPU detector +
+  depth, accurate preset, final profile): 420 frame displayed, display 31.2 FPS,
+  source 30 FPS, dropped 0, paired measurement 63 frame (4.48 measurement FPS),
+  E2E mean 205.0 ms / p95 281.1 ms, frame age 313 ms, RSS peak 531.8 MB,
+  first model loaded 0.561 s, first measurement 0.788 s, pause/resume/seek 0/step 1
+  ажилласан, thread/close цэвэрлэгдсэн. Оройтсон хэмжилтүүд `STALE` +
+  `depth_age_frames`-ээр тэмдэглэгдсэн. Энэ нь offscreen тест; physical display
+  биш.
+- Challenge `fair_walk.webm`: 184 frame бүрэн decode; GPU/GPU 3 repeat combined
+  6.15 / 5.34 / 5.33 FPS (load ~7); 19 sampled frame-д `cup/phone/laptop`
+  илрээгүй → detection metric NOT_APPLICABLE.
+
+### Demo болон reproducibility
+
+- `results/demo/ovm3d_reference_demo.mp4`: 1920×540, 10 fps, 127 frame,
+  12.7 s, 11 MB; 3 panel (RGB+overlay | predicted depth | GT Kinect depth),
+  OpenCV-оор 127/127 frame decode, ffprobe-ээр mpeg4 10/1 fps 12.7 s.
+- `results/demo/comparison.png` (4 panel: RGB overlay, predicted, GT,
+  absolute error map), `results/demo/preview.gif` (2.1 MB, 43 frame, 640 width).
+- `results/benchmark/`: `baseline_metrics.json`, `final_metrics.json`,
+  `per_frame.csv`, `per_object.csv`, `baseline_per_frame.csv`,
+  `final_per_frame.csv`, `calibration_fit.json`, `final_profile.yaml`,
+  `validation_metrics.json`, `benchmark_environment.json`,
+  `video_latency_bench.json`, `ui_video_run.json`,
+  `challenge_fair_walk.json`, `accuracy_vs_distance.png`,
+  `latency_distribution.png`, `temporal_stability.png`, `valid_coverage.png`.
+- Дэлгэрэнгүй команд: `benchmark_environment.json`-ийн `reproduce`, эсвэл:
+
+```bash
+# 1) TUM татах/задаргаа (manifest-ийн download_instructions-ийг үзнэ)
+# 2) Calibration fit (desk calibration+validation; holdout хөндөхгүй)
+.venv-desktop/bin/python scripts/rgbd_benchmark.py fit-profile \
+  --dataset tum_freiburg1_desk --device GPU \
+  --out-profile results/benchmark/final_profile.yaml \
+  --out-json results/benchmark/calibration_fit.json
+# 3) Baseline ба final (holdout desk2)
+.venv-desktop/bin/python scripts/rgbd_benchmark.py run \
+  --dataset tum_freiburg1_desk2 --split holdout --device GPU --with-detector GPU \
+  --out-json results/benchmark/baseline_metrics.json \
+  --out-csv results/benchmark/baseline_per_frame.csv \
+  --out-objects results/benchmark/baseline_per_object.csv
+.venv-desktop/bin/python scripts/rgbd_benchmark.py run \
+  --dataset tum_freiburg1_desk2 --split holdout --device GPU --with-detector GPU \
+  --profile results/benchmark/final_profile.yaml \
+  --out-json results/benchmark/final_metrics.json \
+  --out-csv results/benchmark/final_per_frame.csv \
+  --out-objects results/benchmark/final_per_object.csv
+# 4) График, demo, UI offscreen шалгалт
+.venv-desktop/bin/python scripts/rgbd_benchmark.py plots --dir results/benchmark
+.venv-desktop/bin/python scripts/make_demo.py
+QT_QPA_PLATFORM=offscreen .venv-desktop/bin/python scripts/ui_video_check.py \
+  --video data/benchmark/video/tum_freiburg1_desk2_rgb_30fps.mp4 \
+  --profile results/benchmark/final_profile.yaml \
+  --out results/benchmark/ui_video_run.json --duration 14
+```
+
+**Хязгаарлалт:** TUM Kinect depth нь reference боловч физик ruler ground truth
+биш; TUM RGB-D дээрх үр дүн нь HP webcam/iPhone/ESP32-ийн физик калибровкийг
+орлохгүй. Физик reference-тэй метрийн нарийвчлал **UNVERIFIED**; 3–5 м-ийн
+bin дээр affine профиль муудсан; detection/tracking-ийн annotationгүй
+ground truth байхгүй. `scripts/check_model_parity.py` болон туршилтын
+дэлгэрэнгүйг `.agent/PLANS.md`, `.agent/REPORT.md`-ээс үзнэ.
 
 `experiments/` хэсэг нь хуучин ground-truth цуглуулах урсгал хэвээр:
 
