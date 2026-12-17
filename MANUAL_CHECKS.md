@@ -399,3 +399,64 @@ camera/display.
       хайрцгийг харьцуулна: ижил объект дээр IoU өндөр (жижиг ялгаа
       зөвшөөрөгдөнө), ангилал/id ижил. GPU IR өөр precision бол
       `.agent/REPORT.md`-д тэмдэглэнэ.
+
+## 12. Desktop measurement quality, calibration wizard, multi-point scale (2026-12-17)
+
+`// UNVERIFIED` — automated/offscreen tests болон энэ машин дээрх зарим бодит
+шалгалт хийгдсэн; доорх физик reference/утас/сенсорын хэсгийг хэрэглэгч
+өөрийн орчинд батална.
+
+- [ ] **Бодит камерын калибровк.** `ov-m3d-desktop` → Камерын дотоод үзүүлэлт →
+      `Калибровк wizard…` → «Камер эхлүүлэх» (эсвэл 15–25 зурагтай хавтас).
+      9×6 дотоод булантай самбарыг төв/зах/quadrant/налуу/ойр-хол байрлалд
+      бүрэн харагдуулж «Кадр авах». Бүдэг/таслагдсан/давхардсан кадр
+      татгалзаж байгааг харна. Нүдний бодит хэмжээг (жишээ нь 25 мм)
+      хэмжиж оруулаад «Тохируулах ба хадгалах». `fit_rms_px ≤ 0.5`,
+      `heldout_p95_px ≤ 1.0` байх ёстой; `config/camera_intrinsics.yaml`
+      шинэчлэгдэж, `.bak` үүссэн эсэхийг шалгана. «Сүүлчийн backup
+      сэргээх» ажиллана. Дараа нь HUD/status-д `calibrated` intrinsics
+      хэрэглэгдэж байгааг харна.
+- [ ] **Олон цэгийн scale (UI).** Камерыг rigid бэхэлж, target-ийг 0.5, 1.0,
+      1.5, 2.0, 2.5, 3.0 м-д байрлуулж, туузаар хэмжсэн зайг оруулан
+      «Одоогийн кадраас дээж нэмэх». 4 дэх зайг `validation` болго.
+      «Тохируулах» → validation MAE/RMSE/p95/Emax/coverage харагдаж,
+      «Профайл хэрэглэх» идэвхжинэ. Профайлыг хадгалж, аппыг хааж нээхэд
+      ижил source/resolution дээр `a`/`b` болон `VALIDATED` төлөв
+      сэргэсэн байх ёстой. Нягтрал/эх сурвалж/загвар солиход профайл
+      хэрэглэгдэхгүй байхыг шалгана.
+- [ ] **CLI scale цуглуулалт.** `scripts/capture_scale_samples.py`-аар
+      зай бүрд 30–100 fresh кадр авч `--raw-output` түүхий CSV-д хадгална;
+      `scripts/calibrate_scale.py`-аар train/validation салгаж профайл
+      гаргана. Validation зай нь train-ийн мужаас гадуур бол
+      `extrapolation: true` гэж харагдана.
+- [ ] **Бодит reference нарийвчлал (G3–G5).** Калибровкын дараа мэдэгдэж
+      буй хэмжээтэй хайрцаг/сав/самбарыг 0.5–3 м-д байрлуулж, туузаар
+      хэмжсэн W/H болон A→B зайтай харьцуулна. Объект бүрийн `±`
+      uncertainty болон `VALIDATED`/`ESTIMATED`/`STALE` төлөвийг тэмдэглэнэ.
+      Хэмжилт бүрийг JSON/CSV-д экспортлож, `status`, `reason`,
+      `calibration_id`, `profile_id`, `depth_age_frames`, `model_hashes`
+      талбарыг шалгана. Хүчингүй ROI дээр `INVALID` + шалтгаан гарах ёстой.
+- [ ] **Frame pairing / stale.** Live камер дээр depth алхам 4 үед HUD-д
+      зарим объект `хуучирсан (N кадр)` болж, шинэ depth ирэхэд
+      `≈ тооцоолсон`/`✓ баталгаажсан` болж сэргэх ёстой. Объект хөдөлгөхөд
+      хуучин хайрцаг/зай шинэ объектод “үсрэхгүй”.
+- [ ] **GPU/CPU parity.** `.venv-desktop/bin/python scripts/check_model_parity.py
+      --runs 10` ажиллуулж detector CPU/GPU ижил label/box ойролцоо,
+      depth CPU/GPU finite, diff бүртгэнэ. Энэ машин дээр 2026-12-17-нд
+      detector max conf diff 1.5e-5, depth mean abs diff 2.33 мм (max
+      21.8 мм) гарсан; өөр машин/жин дээр дахин хэмжинэ.
+- [ ] **DroidCam / iPhone USB.** Одоогийн сүлжээнд `192.168.0.128/24`
+      байна; өмнөх `192.168.1.180`, `192.168.0.224:4747` хариу өгсөнгүй,
+      USB-д Apple төхөөрөмж алга, `iproxy`/`idevice_id` суугаагүй,
+      `usbmuxd` inactive. Утас/кабель холбож, trust хийж, `scripts/iphone_usb.sh`
+      ажиллуулаад бодит кадр, дахин холболт, 10 минут тогтвортой байдлыг
+      шалгана.
+- [ ] **ESP32 ToF.** `/dev/ttyUSB*`/`/dev/ttyACM*` байхгүй тул бодит
+      мэдрэгчийн туршилт хийгдээгүй. Firmware-аар 1 бүс/64 бүс, хүчингүй
+      бүсийн status, seq rollover, disconnect/reconnect, хуучин коэффициентийн
+      `max_age_s` зан төлөвийг бодит мэдрэгч дээр шалгана.
+- [ ] **Frozen package.** Энэ машин дээр PyInstaller системийн Python-ийн
+      `libpython3.12.so.1.0` олдоогүй тул бүтээсэнгүй. `libpython`-той
+      Python 3.12 эсвэл Windows CI дээр `python scripts/build_desktop.py
+      --out frozen-dist --self-test` ажиллуулж, гарсан executable дээр
+      `--self-test`, `--diagnose` шалгана.

@@ -201,3 +201,95 @@ median, so the default stays 1.0.
 - UNVERIFIED: real camera/iPhone input, live display rendering, thermal
   stability, physical GPU behavior on the user’s exact machine, manual box
   alignment. Steps are in `MANUAL_CHECKS.md`.
+
+---
+
+# 2026-12-17 — Хэмжилтийн чанар, олон цэгийн scale, калибровк, parity
+
+Салбар: `feat/measurement-quality-calibration` (base `iphone-app` @ `87d2db3`).
+Өмнөх desktop хурдны ажил хэвээр; энэ шатанд геометр/чанар, калибровк,
+ToF, export, UI болон Swift parity нэмэгдсэн.
+
+## Гүйцэтгэсэн
+
+- [x] **M6 Measurement quality/uncertainty.** `measure_object_detailed` ROI-ийн
+      valid ratio ≥0.5 ба `max(4, min(64, ceil(0.02·ROI)))` түүвэр шаардана;
+      нэг valid пиксел хэмжилт болохгүй. MAD/spread, standard error, profile
+      relative uncertainty-г Jacobian-аар R/W/H болон pair distance руу
+      тараана. `VALIDATED/ESTIMATED/STALE/INVALID` статус, `reason`,
+      `measurement_status` нэмэгдсэн. Хүчингүй ROI объект хүснэгт/export-д
+      `INVALID` + шалтгаантай үлдэж, pair-д орохгүй. `closest_surface_distance`
+      нэмэгдсэн.
+- [x] **M7 Multi-point scale calibration.** `src/calibration/scale_calibration.py`:
+      `ScaleObservation` (train/validation), Huber IRLS / weighted LS /
+      median ratio, scale vs affine-г тусдаа validation RMSE (≥5%, >1e-6 м)-ээр
+      сонгоно, condition ≤1e6, extrapolation тэмдэг, usable range,
+      source/resolution/model hash холболт, atomic save + `.bak`, restore.
+      UI `MultiPointScaleDialog` + QSettings профайл; `scripts/capture_scale_samples.py`
+      (зай бүрд fresh кадр, median/MAD, raw CSV) ба `scripts/calibrate_scale.py`.
+      Засах дараалал: raw → focal → profile (a·z+b) → valid mask → geometry → smooth.
+- [x] **M8 Camera calibration validation + wizard.** `calibrate_views` нь
+      train/holdout (25%, ≥2) салгаж fit RMS, holdout p95/RMS, per-view RMS,
+      `calibration_id`, `model`, `square_mm` хадгална. `CalibrationWizard` Qt
+      дээр хавтас/камераас булан илрүүлж, blur/clip/duplicate татгалзаж,
+      atomic save + backup restore хийнэ. `resolve_intrinsics` source/lens
+      metadata mismatch шалгана.
+- [x] **M9 Depth metadata/parity.** `model_metadata` (profile_version, model
+      hash, input size, preprocessing ID, units=m, axial_depth_estimated,
+      train_focal_px) нэмэгдсэн; `profile_version: 1` config-д. CPU/GPU болон
+      ONNX/OpenVINO parity хэмжсэн (`scripts/check_model_parity.py`).
+- [x] **M10 ToF robustness.** Zone status==0 valid (partial valid zones),
+      VL53L5CX Huber affine + residual/condition/valid_zones, range check
+      (0.02–4 м), seq duplicate/reorder/rollover, coefficient age
+      (`max_age_s=2.0`, stale үед raw буцаана), reject reasons.
+- [x] **M11 Frame pairing/staleness/export.** Detector үр дүнг 32-frame cache-д
+      хадгалж depth ирэхэд ижил frame index-ээр хослоно; хоцролтыг `STALE`,
+      `depth_age_frames`-ээр тэмдэглэнэ. Export JSON/CSV-д unit, source/session,
+      detector frame, calibration/profile ID, model hashes, status/reason,
+      uncertainty, predicted, sensor age нэмэгдэж, NaN/Inf → null/blank.
+- [x] **M12 UI.** 6 баганатай объектын хүснэгт (`±` uncertainty, төлөв),
+      «Хурдан таних / Тэнцвэртэй / Нарийвчлалтай хэмжих» профайл,
+      calibration wizard ба олон цэгийн scale товч.
+- [x] **M13 Swift parity.** `tests/fixtures/metric_fixtures.json`-г Python ба
+      Swift хоёулаа уншиж шалгана; `MultiPointScaleCalibration` affine/holdout
+      сонголт нэмэгдсэн. `swift test`: 94 passed.
+- [x] **M14 Verification.** 177 Python тест, ruff clean, self-test OK,
+      real webcam 12 s, real-model UI E2E, model parity, benchmark 3×3,
+      `python -m build` OK; frozen PyInstaller UNVERIFIED (libpython shared
+      library байхгүй).
+
+## 2026-12-17 benchmark raw (50 frames, 3 warmup, 3 repeat)
+
+Ачаалал: load average ~9.1 (өөр project-ийн training process 395% CPU);
+иймд өмнөх тайлангийн 7.01/8.17/4.43 FPS-тэй шууд харьцуулахгүй.
+
+```text
+GPU/GPU interval=1: detector 64.24/77.70 ms, depth 111.94/135.38 ms, combined 6.77 FPS
+GPU/GPU interval=1: detector 77.96/89.51 ms, depth 141.06/156.77 ms, combined 4.97 FPS
+GPU/GPU interval=1: detector 75.64/81.61 ms, depth 139.26/152.42 ms, combined 5.31 FPS
+GPU/GPU interval=2: detector 31.39/69.57 ms, depth 110.75/122.33 ms, combined 6.32 FPS
+GPU/GPU interval=2: detector 39.49/84.40 ms, depth 140.08/152.88 ms, combined 7.37 FPS
+GPU/GPU interval=2: detector 31.69/74.03 ms, depth 110.00/131.46 ms, combined 7.35 FPS
+CPU/GPU interval=1: detector 315.10/388.86 ms, depth 127.88/140.84 ms, combined 3.01 FPS
+CPU/GPU interval=1: detector 294.21/353.88 ms, depth 123.13/136.77 ms, combined 2.82 FPS
+CPU/GPU interval=1: detector 269.80/357.73 ms, depth 120.20/132.91 ms, combined 3.53 FPS
+```
+
+## Model lineage / hashes (2026-12-17)
+
+- `models/depth.xml` `ec4afbaedd05...` + `depth.bin` `abe7db6d887e...`;
+  `models/detector.xml` `080fd1a0c71f...` + `detector.bin` `e79a160e39b6...`;
+  labels `["cup","phone","laptop"]`. `models_backup/` нь ижил bin-тэй;
+  `detector.xml` зөвхөн `<date>` metadata-аараа ялгаатай (`a5eb999f...`).
+- Detector IO: input `[1,3,640,640] f32`, output `[1,7,8400] f32`.
+- Depth IO: input `[1,3,392,518] f32`, output `depth_m [1,392,518] f32`.
+- `model_hash` (xml+bin): depth `876febbac26e...`, detector config f32 GPU.
+
+## Blockers / UNVERIFIED
+
+- Physical reference ground truth (G3–G10), camera calibration with printed
+  board, ESP32 ToF hardware, iPhone USB / DroidCam network, 30 min run,
+  thermal, frozen PyInstaller (static system Python lacks libpython3.12.so),
+  PyTorch HF checkpoint parity (HF cache хоосон) — UNVERIFIED.
+- Webcam `/dev/video0` ажилласан (640×480@30, 12 s, 288 frame, drop 0) боловч
+  линз хаалттай (mean 1.7) тул detection/accuracy хэмжих боломжгүй.

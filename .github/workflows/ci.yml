@@ -54,3 +54,10 @@ jobs:
         run: |
           python -m pip install --no-deps opencv-python
           python -c "import subprocess, sys; run = subprocess.run([sys.executable, '-m', 'src.ui.desktop', '--self-test'], capture_output=True); assert run.returncode == 2 and b'force-reinstall' in run.stderr, run.stderr"
+
+  swift-core:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v6
+      - name: Swift core tests
+        run: swift test

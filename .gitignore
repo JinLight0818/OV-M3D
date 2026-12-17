@@ -44,3 +44,5 @@ OVM3DApp/Resources/Models/*
 !OVM3DApp/Resources/Models/README.md
 .DS_Store
 
+
+frozen-dist/

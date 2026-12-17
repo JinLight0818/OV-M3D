@@ -7,8 +7,10 @@
 3D зай, мөн чөлөөт A→B шугаман хэмжилт хийнэ. Бүх боловсруулалт төхөөрөмж дээр
 явагдана. Сүлжээ, аккаунт, телеметр, аналитик ашиглахгүй.
 
-> Python desktop хувилбарын хуучин тайлбарыг [README-desktop.md](README-desktop.md)-ээс,
-> desktop-ийн гар шалгалтыг [MANUAL_CHECKS.md](MANUAL_CHECKS.md)-ээс үзнэ үү.
+> Python desktop хувилбарын тайлбар, калибровкын wizard, олон цэгийн scale
+> профайл, хэмжилтийн чанар/uncertainty болон 2026-12-17-ны бодит тест/хурдны
+> үр дүнг [README-desktop.md](README-desktop.md)-ээс, гар шалгалтыг
+> [MANUAL_CHECKS.md](MANUAL_CHECKS.md)-ээс үзнэ үү.
 > iPhone USB-C кабель, source preset, timing HUD ба benchmark-ийг доорх
 > **OV-M3D Desktop: iPhone USB-C кабелиар** хэсгээс үзнэ үү.
 
@@ -125,7 +127,7 @@ CC-BY-NC-4.0. Гэхдээ HF дээрх metric small картад license та�
 ```text
 Package.swift                     OVM3DCore (Linux дээр тестлэгдэнэ)
 Sources/OVM3DCore/                Цэвэр Swift: геометр, sampling, tracker, export
-Tests/OVM3DCoreTests/             90 XCTest
+Tests/OVM3DCoreTests/             94 XCTest
 OVM3DApp/Sources/                 ARKit, Vision, Core ML, SwiftUI (Mac-only)
 OVM3DApp/Resources/Models/        git-д орохгүй .mlmodelc загварууд
 project.yml                       XcodeGen-ээр .xcodeproj үүсгэнэ
@@ -145,10 +147,13 @@ Linux дээр Apple framework-гүй цөмийг шалгана:
 swift test
 ```
 
-Одоогийн байдал: **90 тест, 0 failure**. Тестүүд нь back-projection, intrinsics
-масштаб, patch percentile, valid ratio, object W×H, pair distance, EMA,
-ByteTrack-style tracker, YOLO decode/NMS (raw, split, padded layout), aspect-fill
-transform, snapshot/CSV/session, calibration, mailbox зэргийг хамарна.
+Одоогийн байдал: **94 тест, 0 failure** (Linux Swift 6.1.2, 2026-12-17).
+Тестүүд нь back-projection, intrinsics масштаб, patch percentile, valid ratio,
+object W×H, pair distance, EMA, ByteTrack-style tracker, YOLO decode/NMS (raw,
+split, padded layout), aspect-fill transform, snapshot/CSV/session, calibration,
+mailbox, мөн desktop-тэй хуваалцсан `tests/fixtures/metric_fixtures.json`
+exact projection/planar/pair/ruler fixture болон олон цэгийн scale/affine
+holdout сонголтыг хамарна.
 
 Mac дээр:
 
@@ -188,7 +193,9 @@ xcodebuild -project OVM3D.xcodeproj -scheme OVM3D \
 - LiDAR нь 0.05–20 м мужид; нарны гэрэл, хар гадаргуу, нимгэн биетэд
   найдваргүй.
 - Монокуляр гүн нь өрөөний метрийн indoor model; гадаа, маш ойр, маш хол,
-  бага гэрэлд алдаатай. Калибровк нь зөвхөн нэг скаляр коэффициент; камерын
+  бага гэрэлд алдаатай. iOS app-ийн калибровк одоогоор нэг скаляр
+  коэффициент; desktop дээр олон зайн scale/affine профайл, тусдаа holdout
+  validation, source/resolution/model hash холболт нэмэгдсэн. Камерын
   фокус/zoom өөрчлөгдвөл дахин хийнэ.
 - Нэг кадрт хоёр объектын хоорондын зай нь тэдгээрийн төвийн 3D цэгээр
   тооцогдоно. Object center нь bbox төвийн цацраг дээр.
