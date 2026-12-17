@@ -82,7 +82,10 @@ def resolve_intrinsics(calibration, width: int, height: int, *,
                        hfov_deg: float = DEFAULT_HFOV_DEG,
                        allow_fallback: bool = True,
                        source_id: str | None = None,
-                       lens: str | None = None) -> CameraIntrinsics:
+                       lens: str | None = None,
+                       zoom: float | None = None,
+                       orientation: str | None = None,
+                       mirror: bool | None = None) -> CameraIntrinsics:
     """Калибровкиг кадрын хэмжээнд тохируулна; таарахгүй бол FOV сонгоно.
 
     Калибровкин aspect ratio кадртай таарвал fx, fy, cx, cy-г нэг жигд
@@ -131,13 +134,28 @@ def resolve_intrinsics(calibration, width: int, height: int, *,
     if len(distortion) not in (0, 4, 5, 8, 12, 14):
         return unavailable("Калибровкын гажилтын коэффициентийн тоо буруу байна.")
 
-    # Profile нь source/lens-д холбогдсон бол өөр төхөөрөмж/линз дээр хэрэглэхгүй.
+    # Profile нь source/lens/zoom/orientation/mirror-т холбогдсон бол
+    # өөр тохиргоо дээр чимээгүй хэрэглэхгүй.
     for name, actual, key in (("source", source_id, "source_id"),
-                              ("lens", lens, "lens")):
+                              ("lens", lens, "lens"),
+                              ("orientation", orientation, "orientation")):
         expected = calibration.get(key)
         if expected and actual is not None and str(expected) != str(actual):
             return unavailable(
                 f"Калибровкын {name} таарахгүй ({actual} != {expected}).")
+    expected_zoom = calibration.get("zoom")
+    if expected_zoom is not None and zoom is not None:
+        try:
+            differs = abs(float(zoom) - float(expected_zoom)) > 1e-6
+        except (TypeError, ValueError):
+            differs = True
+        if differs:
+            return unavailable(
+                f"Калибровкын zoom таарахгүй ({zoom} != {expected_zoom}).")
+    if (calibration.get("mirror") is not None and mirror is not None
+            and bool(calibration.get("mirror")) != bool(mirror)):
+        return unavailable(
+            f"Калибровкын mirror таарахгүй ({mirror} != {calibration.get('mirror')}).")
     target_aspect = width / height
     calibrated_aspect = calibrated_width / calibrated_height
     if abs(target_aspect - calibrated_aspect) / calibrated_aspect > ASPECT_TOLERANCE:

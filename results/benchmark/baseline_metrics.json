@@ -1,0 +1,239 @@
+{
+  "run_id": "tum_freiburg1_desk2-holdout-20261217T114539Z",
+  "created_at_utc": "2026-12-17T11:45:39.102329+00:00",
+  "dataset": "tum_freiburg1_desk2",
+  "split": "holdout",
+  "protocol_version": 1,
+  "protocol_locked": true,
+  "source": {
+    "local_sequence": "data/benchmark/raw/rgbd_dataset_freiburg1_desk2",
+    "archive_sha256": "a569e4cb453a3cd9285bc985fcb109e65f055c75b33a4b155acd9a68d96b77d2",
+    "url": "https://cvg.cit.tum.de/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_desk2.tgz",
+    "license": "CC BY 4.0"
+  },
+  "frame_selection": {
+    "associated_pairs_total": 633,
+    "associated_rgb_entries": 640,
+    "associated_depth_entries": 639,
+    "stride": 5,
+    "selected_frames": 127,
+    "max_frames": null,
+    "association_max_dt_s": 0.02,
+    "max_association_dt_ms": 18.980979919433594,
+    "mean_association_dt_ms": 9.560939833873839,
+    "calibration_fraction": 0.7,
+    "selected_rgb_timestamps_s": [
+      1305031526.671473,
+      1305031547.912744
+    ]
+  },
+  "preprocessing": {
+    "reference_depth_scale": 5000.0,
+    "reference_valid_range_m": [
+      0.3,
+      5.0
+    ],
+    "depth_output": "DepthEstimator.estimate_raw (letterbox 392x518, resize back to RGB size)",
+    "model_input": "RGB only",
+    "intrinsics": {
+      "width": 640,
+      "height": 480,
+      "fx": 517.3,
+      "fy": 516.5,
+      "cx": 318.6,
+      "cy": 255.3
+    },
+    "profile_applied": false
+  },
+  "profile": null,
+  "model": {
+    "profile_version": 1,
+    "backend": "openvino",
+    "model_id": "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf",
+    "model_hash": "876febbac26e5649bc042f013224a6b2982162716bb74dbc87bc61b41986c042",
+    "input_size": [
+      518,
+      392
+    ],
+    "preprocessing_id": "letterbox_center_resize_cubic_replicate_rgb_imagenet",
+    "normalization": {
+      "mean": [
+        0.485,
+        0.456,
+        0.406
+      ],
+      "std": [
+        0.229,
+        0.224,
+        0.225
+      ]
+    },
+    "units": "m",
+    "output_convention": "axial_depth_estimated",
+    "metric": true,
+    "train_focal_px": null,
+    "focal_reference_width": 640.0,
+    "depth_scale": 1.0
+  },
+  "depth_device_requested": "GPU",
+  "depth_device_actual": "GPU",
+  "depth_fallback_reason": "",
+  "detector": {
+    "requested_device": "GPU",
+    "actual_device": "GPU (OpenVINO)",
+    "fallback_reason": "",
+    "input_size": 640,
+    "labels": [
+      "cup",
+      "phone",
+      "laptop"
+    ],
+    "interval": 1
+  },
+  "metrics": {
+    "count": 29184389,
+    "bias_m": 0.535699476936019,
+    "mae_m": 0.560488848000842,
+    "rmse_m": 0.6193674594759313,
+    "median_abs_m": 0.5554226040840149,
+    "p95_abs_m": 0.9819388270378109,
+    "emax_m": 3.0916305780410767,
+    "evaluated_pixels": 29184389,
+    "coverage": 1.0,
+    "relative_mae_pct": 51.796442624642424,
+    "reference_valid_pixels": 29184389,
+    "distance_bins": {
+      "0.3-0.5": {
+        "count": 182979,
+        "bias_m": 0.5646802166701295,
+        "mae_m": 0.5646802166701295,
+        "rmse_m": 0.5658567143487909,
+        "median_abs_m": 0.5647392272949219,
+        "p95_abs_m": 0.6251427382230759,
+        "emax_m": 0.7717483937740326,
+        "range_m": [
+          0.3,
+          0.5
+        ],
+        "evaluated_pixels": 182979
+      },
+      "0.5-1.0": {
+        "count": 11611196,
+        "bias_m": 0.548128745620042,
+        "mae_m": 0.5483064755316835,
+        "rmse_m": 0.5834034866796033,
+        "median_abs_m": 0.5576937794685364,
+        "p95_abs_m": 0.8638317137956619,
+        "emax_m": 2.677893579006195,
+        "range_m": [
+          0.5,
+          1.0
+        ],
+        "evaluated_pixels": 11611196
+      },
+      "1.0-2.0": {
+        "count": 13346146,
+        "bias_m": 0.5434428182886047,
+        "mae_m": 0.5580875480133366,
+        "rmse_m": 0.6244807155914012,
+        "median_abs_m": 0.5466780066490173,
+        "p95_abs_m": 1.002174735069275,
+        "emax_m": 3.0916305780410767,
+        "range_m": [
+          1.0,
+          2.0
+        ],
+        "evaluated_pixels": 13346146
+      },
+      "2.0-3.0": {
+        "count": 3431666,
+        "bias_m": 0.5142473479458732,
+        "mae_m": 0.6118544424181964,
+        "rmse_m": 0.7056205479236891,
+        "median_abs_m": 0.6065000295639038,
+        "p95_abs_m": 1.1936656832695007,
+        "emax_m": 2.8425819873809814,
+        "range_m": [
+          2.0,
+          3.0
+        ],
+        "evaluated_pixels": 3431666
+      },
+      "3.0-5.0": {
+        "count": 612402,
+        "bias_m": 0.24283831035098366,
+        "mae_m": 0.554714076409443,
+        "rmse_m": 0.6661076173931986,
+        "median_abs_m": 0.5001422166824341,
+        "p95_abs_m": 1.1967976212501523,
+        "emax_m": 2.1700390577316284,
+        "range_m": [
+          3.0,
+          5.0
+        ],
+        "evaluated_pixels": 612402
+      }
+    }
+  },
+  "timing": {
+    "depth_latency_mean_ms": 113.67456202349886,
+    "depth_latency_p50_ms": 111.93349699897226,
+    "depth_latency_p95_ms": 132.44068169879029,
+    "detector_latency_mean_ms": 64.26230794498073,
+    "detector_latency_p50_ms": 62.392153005930595,
+    "detector_latency_p95_ms": 76.77870809638988,
+    "decode_mean_ms": 9.776950929156692,
+    "processed_seconds": 28.00187387400365,
+    "processed_fps": 4.535410757560197,
+    "warmup_frames": 3,
+    "repeats": 1
+  },
+  "environment": {
+    "python": "3.12.16",
+    "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.43",
+    "machine": "x86_64",
+    "cpu_count": 12,
+    "timestamp_utc": "2026-12-17T11:45:39.117373+00:00",
+    "load_average": [
+      6.58056640625,
+      6.01123046875,
+      5.66748046875
+    ],
+    "openvino": {
+      "version": "2026.1.0-21367-63e31528c62-releases/2026/1",
+      "available_devices": [
+        "CPU",
+        "GPU"
+      ]
+    },
+    "ram": null
+  },
+  "object_metrics": {
+    "detection_rows": 45,
+    "valid_object_measurements": 43,
+    "labels": {
+      "laptop": 45
+    },
+    "tracks": 9,
+    "note": "TUM has no cup/phone/laptop annotations; this is ROI distance proxy vs Kinect depth, not detection accuracy.",
+    "error": {
+      "count": 43,
+      "bias_m": 0.5151444418604652,
+      "mae_m": 0.5151444418604652,
+      "rmse_m": 0.5605018379503712,
+      "p95_abs_m": 0.8607998,
+      "emax_m": 1.126418
+    },
+    "median50_estimator": {
+      "count": 43,
+      "mae_m": 0.5620399767441862,
+      "p95_abs_m": 0.8910659
+    }
+  },
+  "not_applicable": {
+    "detection_precision_recall": "TUM has no cup/phone/laptop annotations",
+    "3d_iou_ap": "no 3D box annotations",
+    "physical_precision": "no ruler/reference target measurement in this run",
+    "trajectory_gt": "not used; TUM groundtruth.txt is camera trajectory, not object distance"
+  }
+}

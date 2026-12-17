@@ -1,0 +1,79 @@
+{
+  "created_at_utc": "2026-12-17T11:52:39.335869+00:00",
+  "video": "data/benchmark/video/tum_freiburg1_desk2_rgb_30fps.mp4",
+  "video_bytes": 13766946,
+  "interface": "PySide6 MainWindow offscreen (real workers/models, not physical display)",
+  "duration_requested_s": 14.0,
+  "first_model_loaded_s": 0.561,
+  "first_measurement_s": 0.788,
+  "duration_actual_s": 14.066,
+  "frames_displayed": 420,
+  "display_fps": 31.2,
+  "source_fps": 30.0,
+  "dropped_frames": 0,
+  "depth_frame_index": 412,
+  "detection_frame_index": 412,
+  "paired_index": 412,
+  "objects_current": 0,
+  "snapshot_status": "INVALID",
+  "snapshot_unit": "m",
+  "snapshot_profile_id": "1bb6be846a87e2d9",
+  "timings": {
+    "capture": {
+      "count": 120,
+      "mean_ms": 1.17,
+      "p95_ms": 2.34
+    },
+    "detector": {
+      "count": 63,
+      "mean_ms": 96.67,
+      "p95_ms": 173.4
+    },
+    "depth": {
+      "count": 63,
+      "mean_ms": 190.94,
+      "p95_ms": 213.89
+    },
+    "measure": {
+      "count": 63,
+      "mean_ms": 4.56,
+      "p95_ms": 7.59
+    },
+    "render": {
+      "count": 120,
+      "mean_ms": 9.38,
+      "p95_ms": 17.26
+    },
+    "end_to_end": {
+      "count": 120,
+      "mean_ms": 204.99,
+      "p95_ms": 281.13
+    }
+  },
+  "paired_frames_count": 63,
+  "measurement_fps_estimate": 4.48,
+  "objects_max": 2,
+  "status_counts_sampled": {
+    "STALE": 55
+  },
+  "stale_object_samples": 55,
+  "profile_applied": true,
+  "profile_id": "1bb6be846a87e2d9",
+  "profile_scale": 0.7875138485849272,
+  "profile_shift_m": -0.23520174844418398,
+  "detector_device": "GPU (OpenVINO)",
+  "depth_device": "GPU",
+  "detector_fallback": "",
+  "depth_fallback": "",
+  "frame_age_ms": 312.52,
+  "rss_peak_mb": 531.8,
+  "interaction": {
+    "paused_after_toggle": true,
+    "playing_after_resume": true,
+    "seek0_requested": true,
+    "frame_after_seek0": 0,
+    "frame_after_step": 1
+  },
+  "closed": true,
+  "threads_stopped": true
+}

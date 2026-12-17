@@ -43,3 +43,31 @@ Branch `feat/measurement-quality-calibration` (base `iphone-app` @ `87d2db3`).
 | `e9af641` | `ci: force UTF-8 Python output and skip bash helper tests without bash` |
 | `e580117` | `test: skip bash helper contract on Windows` |
 | `8c06555` | `fix(ui): tolerate Windows temp cleanup during synthetic self-test` |
+
+## 2026-12-17 real TUM RGB-D video benchmark
+
+PR #1 merged to `iphone-app` (`fffe8e8`), PR #2 merged to `main` (`d222948`);
+new work is on PR #3 from `feat/measurement-quality-calibration` to `main`.
+
+| Hash | Message |
+|---|---|
+| `19a24dc` | `feat(measurement): flag extrapolated profile measurements as ESTIMATED` |
+| `b0d92e1` | `feat(benchmark): add TUM RGB-D benchmark protocol, evaluator and demo tools` |
+| `076bc83` | `docs(benchmark): record TUM RGB-D baseline/final metrics, plots and demo` |
+| `709bafb` | `docs: report TUM RGB-D real-video benchmark and limitations` |
+| `ac9610b` | `test: wait for recovered frame after stream reconnect on slow CI` |
+
+## 2026-12-17 Phone RGB-only production pipeline
+
+PR #3 (https://github.com/JinLight0818/OV-M3D/pull/3), branch
+`feat/measurement-quality-calibration`; CI run `50055520475` —
+Ubuntu 24.04, Windows, Swift-core бүгд PASS (196 Python + 94 Swift).
+Physical iPhone/USB/Wi-Fi, бодит ruler reference болон iOS Mac build нь
+**UNVERIFIED**; TUM replay fixture нь `phone_recorded: false`.
+
+| Hash | Message |
+|---|---|
+| `028b0ad` | `feat(rgb-only): make phone RGB the production input and remove sensor depth` |
+| `4d54adc` | `feat(calibration): add phone RGB camera profile, manifest and reference protocol` |
+| `9b1364f` | `feat(phone): add RGB-only pipeline, reference capture and replay benchmark artifacts` |
+| `dab7895` | `docs: document phone RGB-only pipeline, profile and physical verification steps` |

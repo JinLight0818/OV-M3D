@@ -1,0 +1,158 @@
+{
+  "protocol_version": 1,
+  "locked": true,
+  "created_at_utc": "2026-12-17T11:34:21.585530+00:00",
+  "note": "Fixed before any model inference or metric computation on TUM RGB-D. Do not edit after baseline/final runs; record amendments separately.",
+  "model_config": "config/default_config.yaml (detector GPU f32 640 IR, depth GPU, depth_every_n_frames=1 for benchmark)",
+  "datasets": [
+    {
+      "id": "tum_freiburg1_desk",
+      "role": "calibration_and_validation",
+      "task": "rgbd_depth_benchmark_and_qualitative_demo",
+      "source": "TUM RGB-D benchmark, freiburg1_desk",
+      "url": "https://cvg.cit.tum.de/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_desk.tgz",
+      "page": "https://cvg.cit.tum.de/data/datasets/rgbd-dataset/download",
+      "license": "CC BY 4.0 (TUM RGB-D dataset); cite Sturm et al., IROS 2012",
+      "download_date": "2026-12-17",
+      "archive_sha256": "e983d6830916e66dc4a46a71368046b149b283de87769690e7aa4e0b9483530c",
+      "local_archive": "data/benchmark/raw/rgbd_dataset_freiburg1_desk.tgz",
+      "local_extracted": "data/benchmark/raw/rgbd_dataset_freiburg1_desk",
+      "rgb_frames": 613,
+      "depth_frames": 595,
+      "resolution": [
+        640,
+        480
+      ],
+      "duration_s": 20.4,
+      "depth_convention": "16-bit PNG / 5000 = axial Z meters, pre-registered by OpenNI to RGB pixels, 0 = missing; TUM already applied Kinect depth scale 1.035",
+      "intrinsics": {
+        "width": 640,
+        "height": 480,
+        "fx": 517.3,
+        "fy": 516.5,
+        "cx": 318.6,
+        "cy": 255.3,
+        "distortion": [
+          0.2624,
+          -0.9531,
+          -0.0054,
+          0.0026,
+          1.1633
+        ],
+        "source": "TUM RGB-D file_formats page, Freiburg 1 RGB; pinhole used without undistortion for pixelwise depth comparison and overlay (depth is registered to raw RGB)"
+      },
+      "split_rule": {
+        "association_max_dt_s": 0.02,
+        "frame_selection": "every 5th associated pair in ascending RGB timestamp order",
+        "calibration": "first 70% of selected frames (contiguous)",
+        "validation": "last 30% of selected frames (contiguous, not used for fitting)"
+      },
+      "reference_depth_usage": "evaluation only; never fed to model, scale lookup, runtime validity or hidden correction"
+    },
+    {
+      "id": "tum_freiburg1_desk2",
+      "role": "final_holdout",
+      "task": "rgbd_depth_benchmark",
+      "source": "TUM RGB-D benchmark, freiburg1_desk2",
+      "url": "https://cvg.cit.tum.de/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_desk2.tgz",
+      "page": "https://cvg.cit.tum.de/data/datasets/rgbd-dataset/download",
+      "license": "CC BY 4.0 (TUM RGB-D dataset); cite Sturm et al., IROS 2012",
+      "download_date": "2026-12-17",
+      "archive_sha256": "a569e4cb453a3cd9285bc985fcb109e65f055c75b33a4b155acd9a68d96b77d2",
+      "local_archive": "data/benchmark/raw/rgbd_dataset_freiburg1_desk2.tgz",
+      "local_extracted": "data/benchmark/raw/rgbd_dataset_freiburg1_desk2",
+      "rgb_frames": 640,
+      "depth_frames": 639,
+      "resolution": [
+        640,
+        480
+      ],
+      "duration_s": 21.31,
+      "depth_convention": "same as tum_freiburg1_desk",
+      "intrinsics": {
+        "width": 640,
+        "height": 480,
+        "fx": 517.3,
+        "fy": 516.5,
+        "cx": 318.6,
+        "cy": 255.3,
+        "distortion": [
+          0.2624,
+          -0.9531,
+          -0.0054,
+          0.0026,
+          1.1633
+        ],
+        "source": "TUM RGB-D Freiburg 1 RGB intrinsics"
+      },
+      "split_rule": {
+        "association_max_dt_s": 0.02,
+        "frame_selection": "every 5th associated pair in ascending RGB timestamp order",
+        "holdout": "all selected frames; no fitting or threshold tuning"
+      },
+      "reference_depth_usage": "evaluator only; unseen during calibration and threshold selection"
+    }
+  ],
+  "metric_definitions": {
+    "pixel_unit": "original 640x480 RGB grid; model output resized back by production DepthEstimator; no evaluator-side rescaling/cropping",
+    "reference_valid_mask": "finite reference depth and 0.3 <= ref_m <= 5.0 (Kinect usable indoor range); 0/holes excluded",
+    "prediction_valid_mask": "finite predicted depth and > 0",
+    "evaluated_mask": "reference_valid_mask AND prediction_valid_mask",
+    "coverage": "evaluated pixels / reference_valid pixels (pixel-pooled; per-frame coverage also reported)",
+    "error": "predicted_m - reference_m (signed); bias=mean(e), MAE=mean(|e|), RMSE=sqrt(mean(e^2)), median_abs, p95_abs, Emax=max|e|; relative error only as supplementary since ref>0.3m",
+    "distance_bins_m": [
+      [
+        0.3,
+        0.5
+      ],
+      [
+        0.5,
+        1.0
+      ],
+      [
+        1.0,
+        2.0
+      ],
+      [
+        2.0,
+        3.0
+      ],
+      [
+        3.0,
+        5.0
+      ]
+    ],
+    "units": {
+      "depth": "m",
+      "latency": "ms",
+      "error": "mm for summary, m in raw CSV"
+    },
+    "object_depth": "for detector boxes (labels cup/phone/laptop), reference ROI = median valid reference depth inside centre 38% patch; predicted ROI = production estimator; no object labels from TUM, so detection precision/recall/F1 NOT_APPLICABLE; object depth error is a ROI-level proxy vs Kinect depth",
+    "3d_detection": "NOT_APPLICABLE: no 3D box annotations; no 3D IoU/AP claimed"
+  },
+  "calibration_rule": {
+    "fit_input": "RGB-only monocular predictions on tum_freiburg1_desk calibration split vs reference depth",
+    "sampling": "up to 400 deterministic pixels per selected frame from evaluated mask (numpy RNG seed 0), pooled across calibration frames; validation uses independent held-out frames",
+    "candidates": [
+      "none (raw)",
+      "scale a*z",
+      "affine a*z+b"
+    ],
+    "fit": "existing src.calibration.scale_calibration.fit_observations (huber IRLS) on pooled calibration pixels",
+    "selection": "affine only if validation pixel RMSE improves by >=5% and absolute improvement >1e-6 m; otherwise scale; raw baseline kept for comparison",
+    "freeze": "profile saved as results/benchmark/final_profile.yaml before holdout run; holdout never used for selection",
+    "profile_units": "meters; applied after focal correction, before valid mask/geometry"
+  },
+  "objective_targets": {
+    "measurement_integrity": "0 cases where invalid/stale/uncalibrated measurement is labeled VALIDATED",
+    "accuracy": "final holdout RMSE/MAE/p95 must not exceed baseline; report bias and coverage; no absolute accuracy claim without physical reference",
+    "coverage": "coverage change vs baseline must be explained; no synthetic improvement by dropping valid pixels",
+    "speed": "same source/device/precision/warmup; report p50/p95 and processed FPS separately from preview FPS",
+    "video_export": "MP4 decodes fully via ffprobe/OpenCV; frame count/duration/resolution/FPS recorded",
+    "physical_precision": "UNVERIFIED without ruler/reference target"
+  },
+  "runs": {
+    "baseline": "model inference on raw RGB with no calibration profile (scale=1, shift=0)",
+    "final": "same model/device with frozen profile from calibration split; holdout evaluated once"
+  }
+}

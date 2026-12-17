@@ -330,3 +330,39 @@ def test_calibration_profile_rejects_source_and_lens_mismatch():
                            lens="tele")
     fallback = resolve_intrinsics(calibration, 640, 480, source_id="camera:1")
     assert fallback.origin == "fallback" and not fallback.calibrated
+
+
+def test_measurement_outside_profile_usable_range_is_estimated_extrapolation():
+    k = Intrinsics(600, 600, 320, 240)
+    depth = np.full((100, 100), 1.0, np.float64)
+    inside = measure_object_detailed(
+        depth, [20, 20, 80, 80], k, calibrated=True, profile_validated=True,
+        usable_range_m=(0.5, 2.0))
+    assert inside is not None and inside[1].status == STATUS_VALIDATED
+    depth[:] = 3.0
+    outside = measure_object_detailed(
+        depth, [20, 20, 80, 80], k, calibrated=True, profile_validated=True,
+        usable_range_m=(0.5, 2.0))
+    assert outside is not None
+    assert outside[1].status == STATUS_ESTIMATED
+    assert "extrapolation" in outside[1].reason
+    with pytest.raises(ValueError):
+        measure_object_detailed(depth, [20, 20, 80, 80], k, usable_range_m=(2.0, 0.5))
+
+
+def test_model_uncertainty_is_added_in_quadrature():
+    k = Intrinsics(600, 600, 320, 240)
+    depth = np.full((480, 640), 2.0, np.float64)
+    box = [270, 190, 370, 290]  # centre at principal point (320, 240)
+    base = measure_object_detailed(
+        depth, box, k, calibrated=True, profile_validated=True,
+        relative_uncertainty=0.01)
+    combined = measure_object_detailed(
+        depth, box, k, calibrated=True, profile_validated=True,
+        relative_uncertainty=0.01, model_uncertainty_m=0.25)
+    assert base is not None and combined is not None
+    assert combined[1].uncertainty_m > base[1].uncertainty_m
+    expected_sigma_z = (0.25 ** 2 + (0.01 * 2.0) ** 2) ** 0.5
+    assert combined[1].uncertainty_m == pytest.approx(expected_sigma_z, rel=1e-6)
+    with pytest.raises(ValueError):
+        measure_object_detailed(depth, box, k, model_uncertainty_m=-0.1)

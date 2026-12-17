@@ -95,12 +95,26 @@ def distance_3d(first: Measurement, second: Measurement) -> float:
     return hypot(first.x - second.x, first.y - second.y, first.z - second.z)
 
 
-def _quality_status(calibrated: bool, profile_validated: bool) -> tuple[str, str]:
+def _quality_status(calibrated: bool, profile_validated: bool,
+                    in_range: bool = True) -> tuple[str, str]:
     if not calibrated:
         return STATUS_ESTIMATED, "Камерын калибровк хийгээгүй (fallback intrinsics)"
     if not profile_validated:
         return STATUS_ESTIMATED, "Гүний scale profile бие даасан validation-гүй"
+    if not in_range:
+        return STATUS_ESTIMATED, "Гүн профайлын хүчинтэй мужнаас гадуур (extrapolation)"
     return STATUS_VALIDATED, "Калибровк ба бие даасан validation хангагдсан"
+
+
+def _range_contains(usable_range_m, z: float) -> bool:
+    if usable_range_m is None:
+        return True
+    if len(usable_range_m) != 2:
+        raise ValueError("Хүчинтэй муж (доод, дээд) хоёр тоо байна.")
+    low, high = float(usable_range_m[0]), float(usable_range_m[1])
+    if not (isfinite(low) and isfinite(high) and 0 < low <= high):
+        raise ValueError("Хүчинтэй муж эерэг, өсөх эрэмбэтэй байна.")
+    return low <= z <= high
 
 
 def _sample_stats(region: np.ndarray, percentile: float):
@@ -140,7 +154,9 @@ def measure_object_detailed(depth: np.ndarray, box: Sequence[float], k: Intrinsi
                             min_samples: int | None = None,
                             calibrated: bool = False,
                             profile_validated: bool = False,
-                            relative_uncertainty: float = 0.0
+                            relative_uncertainty: float = 0.0,
+                            model_uncertainty_m: float = 0.0,
+                            usable_range_m=None
                             ) -> tuple[Measurement, MeasurementQuality] | None:
     """Хүрээний төв хэсгийн гүнээс хэмжээ, чанарын үзүүлэлтийг хамт олно.
 
@@ -155,6 +171,8 @@ def measure_object_detailed(depth: np.ndarray, box: Sequence[float], k: Intrinsi
         raise ValueError("Хүчинтэй пикселийн доод харьцаа 0-1 хооронд байна.")
     if not isfinite(relative_uncertainty) or relative_uncertainty < 0:
         raise ValueError("Харьцангуй тодорхойгүй байдал сөрөг бус төгсгөлөг тоо байна.")
+    if not isfinite(model_uncertainty_m) or model_uncertainty_m < 0:
+        raise ValueError("Загварын тодорхойгүй байдал сөрөг бус төгсгөлөг тоо байна.")
     if min_samples is not None and (
             isinstance(min_samples, bool) or not isinstance(min_samples, (int, np.integer))
             or min_samples < 1):
@@ -180,13 +198,17 @@ def measure_object_detailed(depth: np.ndarray, box: Sequence[float], k: Intrinsi
     z = stats["z"]
     x, y, _ = back_project(u, v, z, k)
     radial = hypot(x, y, z)
-    sigma_z = hypot(relative_uncertainty * z, stats["standard_error_m"])
+    # Нийлмэл 1σ: харьцангуй profile алдаа + бие даасан validation-аас гарсан
+    # абсолют загварын алдаа + түүврийн стандарт алдаа.
+    sigma_z = sqrt((relative_uncertainty * z) ** 2 + model_uncertainty_m ** 2
+                   + stats["standard_error_m"] ** 2)
     # Jacobian: X=(u-cx)z/fx, Y=(v-cy)z/fy, R=sqrt(X^2+Y^2+Z^2).
     jac_r = z / radial if radial > 0 else 1.0
     sigma_r = abs(jac_r) * sigma_z
     width_cm = 100 * du * z / k.fx
     height_cm = 100 * dv * z / k.fy
-    status, reason = _quality_status(calibrated, profile_validated)
+    in_range = _range_contains(usable_range_m, z)
+    status, reason = _quality_status(calibrated, profile_validated, in_range)
     quality = MeasurementQuality(
         status=status,
         reason=reason,
@@ -254,10 +276,14 @@ def measure_points_detailed(depth: np.ndarray, first, second, k: Intrinsics, rad
                             percentile: float = 50, min_valid: float = 0.5, *,
                             calibrated: bool = False,
                             profile_validated: bool = False,
-                            relative_uncertainty: float = 0.0) -> PointPair | None:
+                            relative_uncertainty: float = 0.0,
+                            model_uncertainty_m: float = 0.0,
+                            usable_range_m=None) -> PointPair | None:
     """A, B цэгийн 3D зайг тодорхойгүй байдалтай нь хамт олно."""
     if not isfinite(relative_uncertainty) or relative_uncertainty < 0:
         raise ValueError("Харьцангуй тодорхойгүй байдал сөрөг бус төгсгөлөг тоо байна.")
+    if not isfinite(model_uncertainty_m) or model_uncertainty_m < 0:
+        raise ValueError("Загварын тодорхойгүй байдал сөрөг бус төгсгөлөг тоо байна.")
     u1, v1 = _point(first, "A")
     u2, v2 = _point(second, "B")
     s1 = _point_depth_stats(depth, u1, v1, radius, percentile, min_valid)
@@ -271,8 +297,10 @@ def measure_points_detailed(depth: np.ndarray, first, second, k: Intrinsics, rad
     b = PointMeasurement(u2, v2, x2, y2, z2, hypot(x2, y2, z2))
     dx, dy, dz = x2 - x1, y2 - y1, z2 - z1
     distance = hypot(dx, dy, dz)
-    sigma1 = hypot(relative_uncertainty * z1, s1["standard_error_m"])
-    sigma2 = hypot(relative_uncertainty * z2, s2["standard_error_m"])
+    sigma1 = sqrt((relative_uncertainty * z1) ** 2 + model_uncertainty_m ** 2
+                  + s1["standard_error_m"] ** 2)
+    sigma2 = sqrt((relative_uncertainty * z2) ** 2 + model_uncertainty_m ** 2
+                  + s2["standard_error_m"] ** 2)
     if distance > 0:
         unit_x, unit_y, unit_z = dx / distance, dy / distance, dz / distance
         # dA/dz1 = ((u1-cx)/fx, (v1-cy)/fy, 1); dB/dz2 ижил.
@@ -281,7 +309,9 @@ def measure_points_detailed(depth: np.ndarray, first, second, k: Intrinsics, rad
         distance_sigma = hypot(g1 * sigma1, g2 * sigma2)
     else:
         distance_sigma = hypot(sigma1, sigma2)
-    status, reason = _quality_status(calibrated, profile_validated)
+    in_range = (_range_contains(usable_range_m, z1)
+                and _range_contains(usable_range_m, z2))
+    status, reason = _quality_status(calibrated, profile_validated, in_range)
     return PointPair(
         a, b, distance, dx, dy, dz,
         distance_uncertainty_m=float(distance_sigma),

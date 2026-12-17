@@ -46,3 +46,24 @@ OVM3DApp/Resources/Models/*
 
 
 frozen-dist/
+
+# Real benchmark manifest/protocol and small computed artifacts only.
+# Raw datasets, reconstructed RGB videos and model weights stay local.
+!data/benchmark/
+!data/benchmark/protocol.json
+!data/benchmark/video_manifest.json
+data/benchmark/raw/
+data/benchmark/video/
+data/benchmark/**/*.tgz
+!results/benchmark/
+!results/benchmark/**
+!results/demo/
+!results/demo/**
+
+# Phone RGB-only benchmark: manifest/profile/schema/replay fixture and small results are tracked;
+# physical raw sessions and large personal phone recordings stay local.
+!data/phone_benchmark/
+!data/phone_benchmark/**
+data/phone_benchmark/raw/
+!results/phone_benchmark/
+!results/phone_benchmark/**

@@ -24,7 +24,6 @@ from src.geometry.spatial_3d import (
 )
 from src.models.depth_estimator import DepthEstimator
 from src.models.detector import Detector
-from src.sensor.esp32_tof import SerialReader, ToFFusion
 from src.viz.hud_and_bev import render
 
 
@@ -53,6 +52,7 @@ def save_snapshot(directory, screen, record):
 
 def measure(detections, depth, k, smoothing, sampling, *, calibrated=False,
             profile_validated=False, relative_uncertainty=0.0,
+            model_uncertainty_m=0.0, usable_range_m=None,
             depth_age_frames=None, source="monocular_depth"):
     """Detections-ийг гүнээс хэмжиж, valid/invalid бүх объектыг status-тай буцаана."""
     objects, measurements, qualities = [], {}, {}
@@ -117,6 +117,12 @@ def measure(detections, depth, k, smoothing, sampling, *, calibrated=False,
     return objects, pairs
 
 
+def _tof_enabled(config):
+    """RGB-only production default: legacy ToF нь тодорхой enabled=true үед л ажиллана."""
+    return (bool(config.get("fusion", {}).get("enabled", False))
+            and bool(config.get("serial", {}).get("enabled", True)))
+
+
 def run(config, source):
     camera = isinstance(source, int)
     intrinsics = yaml.safe_load(Path(config["intrinsics"]).read_text(encoding="utf-8"))
@@ -133,11 +139,22 @@ def run(config, source):
             capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         detector = Detector(config["detector"])
         estimator = DepthEstimator(config["depth"])
-        sensor = SerialReader(**config["serial"])
-        if camera:
-            stack.callback(sensor.close)
-            sensor.start()
-        fusion = ToFFusion(**config["fusion"])
+        tof_enabled = _tof_enabled(config)
+        sensor = None
+        fusion = None
+        if tof_enabled:
+            # Legacy path: зөвхөн тодорхой fusion.enabled=true үед ачаална.
+            from src.sensor.esp32_tof import SerialReader, ToFFusion
+
+            serial_config = {key: value for key, value in config["serial"].items()
+                             if key != "enabled"}
+            fusion_config = {key: value for key, value in config["fusion"].items()
+                             if key != "enabled"}
+            sensor = SerialReader(**serial_config)
+            if camera:
+                stack.callback(sensor.close)
+                sensor.start()
+            fusion = ToFFusion(**fusion_config)
         smoothing = TrackSmoother(**config["smoothing"])
         worker = stack.enter_context(ThreadPoolExecutor(max_workers=1))
         stack.callback(cv2.destroyAllWindows)
@@ -164,15 +181,17 @@ def run(config, source):
                 shape = (h, w)
             if maps:
                 frame = cv2.remap(frame, *maps, cv2.INTER_LINEAR)
-            packet = sensor.latest(at=captured) if requested else None
+            packet = (sensor.latest(at=captured)
+                      if tof_enabled and sensor is not None and requested else None)
             job = worker.submit(estimator.estimate, frame, index, k.fx)
             detections = detector.detect(frame)
             ai = job.result()
-            if (packet is not None and packet is not last_packet
+            if (tof_enabled and fusion is not None and packet is not last_packet
                     and index == estimator.last_frame_index):
                 fusion.update(ai, packet, k)
                 last_packet = packet
-            actual = "fusion" if packet is not None and fusion.calibrated else "mono"
+            actual = ("fusion" if tof_enabled and fusion is not None
+                      and packet is not None and fusion.calibrated else "mono")
             if actual != mode:
                 smoothing.clear()
             mode = actual
@@ -187,7 +206,7 @@ def run(config, source):
             fps = 1 / frame_time
             if key in (ord("q"), ord("Q"), 27) or cv2.getWindowProperty(status, cv2.WND_PROP_VISIBLE) < 1:
                 break
-            if key in (ord("m"), ord("M")):
+            if key in (ord("m"), ord("M")) and tof_enabled:
                 requested = camera and not requested
                 print("Мэдрэгчийн горим сонгов." if requested else "Дан камерын горим сонгов.")
             if key in (ord("p"), ord("P")):
@@ -211,8 +230,10 @@ def run(config, source):
                               "tof_age_ms": (captured - packet.received_at) * 1000 if packet else None,
                               "tof_status": list(packet.status) if packet else None,
                               "depth_every_n_frames": config["depth"]["depth_every_n_frames"],
-                              "scale": fusion.scale if mode == "fusion" else 1.0,
-                              "shift_m": fusion.shift if mode == "fusion" else 0.0}
+                              "scale": (fusion.scale if mode == "fusion" and fusion is not None
+                                        else 1.0),
+                              "shift_m": (fusion.shift if mode == "fusion" and fusion is not None
+                                          else 0.0)}
                 save_snapshot(config["snapshot_dir"], screen, record)
             index += 1
 

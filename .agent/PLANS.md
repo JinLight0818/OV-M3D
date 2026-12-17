@@ -294,3 +294,168 @@ CPU/GPU interval=1: detector 269.80/357.73 ms, depth 120.20/132.91 ms, combined 
   PyTorch HF checkpoint parity (HF cache хоосон) — UNVERIFIED.
 - Webcam `/dev/video0` ажилласан (640×480@30, 12 s, 288 frame, drop 0) боловч
   линз хаалттай (mean 1.7) тул detection/accuracy хэмжих боломжгүй.
+
+---
+
+# 2026-12-17 — Бодит TUM RGB-D видео benchmark, calibration, demo
+
+Салбар `feat/measurement-quality-calibration`, base `e7f4bbd` дээр нэмэгдсэн.
+Production inference model/config өөрчлөөгүй; benchmark/calibration/demo
+хэрэгсэл, range-aware measurement status, tests нэмэгдсэн.
+
+## Протокол (үр дүнгээс өмнө түгжсэн)
+
+- `data/benchmark/protocol.json` (locked=true) ба `video_manifest.json`:
+  - TUM RGB-D freiburg1_desk (CC BY 4.0, sha256 e983d683…): calibration
+    first 70% (82 frame), validation last 30% (36 frame), every-5th
+    associated RGB-depth pair (Δt ≤ 0.02 s).
+  - TUM freiburg1_desk2 (sha256 a569e4cb…): final holdout 127 frame.
+  - Reference: 16-bit PNG/5000 м, registered RGB; valid mask 0.3–5.0 м;
+    prediction finite>0; coverage = evaluated/reference-valid.
+  - RGB-only inference; reference depth зөвхөн eval/fit/visualization.
+  - ARKitScenes 3DOD NOT_APPLICABLE (label mismatch, 623.4 GB);
+    OVM3D-Det reference only; challenge fair_walk (CC BY 2.0) qualitative/perf.
+
+## Хийсэн
+
+- [x] `scripts/rgbd_benchmark.py`: association, contiguous split, masks,
+      depth metrics/bins/coverage, profile fit (scale vs affine, Huber,
+      selection on validation), holdout run, object ROI proxy, plots.
+- [x] `scripts/make_demo.py`: 3-panel MP4 + comparison PNG + GIF, decode check.
+- [x] `scripts/ui_video_check.py`: real MainWindow offscreen on TUM video,
+      profile apply, interactions, timings/RSS/cleanup.
+- [x] `scripts/calibrate_scale.py`, `capture_scale_samples.py` (өмнөх), plus
+      range-aware status: `usable_range_m` гадуур `ESTIMATED (extrapolation)`.
+- [x] Tests: `tests/test_rgbd_benchmark.py` (6), range/extrapolation test;
+      нийт Python 184, Swift 94.
+
+## Гол үр дүн (holdout desk2, 127 frame, 29,184,389 pixel)
+
+- Calibration fit (desk): affine a=0.787514, b=-0.235202 m; train RMSE
+  251.0 мм; validation RMSE 244.0 мм, MAE 183.5 мм, p95 474.8 мм,
+  bias -3.0 мм; usable range 0.491–3.884 м; extrapolation=true.
+- Holdout baseline → final: bias +535.7 → -89.1 мм; MAE 560.5 → 207.5 мм;
+  RMSE 619.4 → 305.3 мм; median abs 555.4 → 142.0 мм; p95 981.9 → 652.4 мм;
+  Emax 3091.6 → 2742.6 мм; coverage 100% → 100%.
+- 3–5 м bin: MAE 554.7 → 748.7 мм (муудсан; affine extrapolation).
+- Object proxy holdout: laptop 45 box/43 valid/9 track; baseline MAE 515.1 мм
+  → final 208.1 мм; validation desk 21 box (laptop17, cup3, phone1).
+  Detection precision/recall/3D AP NOT_APPLICABLE (annotationгүй).
+- Real TUM video perf (50 frame, 3 warmup, 3 repeat, load ~6–7.7):
+  GPU/GPU int1 6.08 FPS median (det 65.97/78.66 ms, depth 120.71/133.89 ms);
+  GPU/GPU int2 6.13 FPS (det 57.48/80.17, depth 121.05/149.62);
+  CPU/GPU int1 3.22 FPS (det 283.63/377.83, depth 113.76/132.61).
+- Real MainWindow offscreen 14.07 s: 420 frame, display 31.2 FPS, source 30,
+  drop 0, paired 63, measurement 4.48 FPS, E2E 205.0/281.1 ms, RSS 531.8 MB,
+  first measurement 0.788 s; pause/resume/seek/step OK; threads stopped.
+- Demo: `results/demo/ovm3d_reference_demo.mp4` 1920×540@10fps 127 frame
+  12.7 s, decode 127/127; `comparison.png`, `preview.gif` 2.1 MB.
+- Challenge fair_walk: 184 frame decode; 19 sampled frame-д label илрээгүй;
+  combined 6.15/5.34/5.33 FPS.
+
+## Decision log
+
+- Affine profile сонгосон (validation RMSE 294.7 → 244.0 мм).
+- 3–5 м-д муудсан тул production-д range-aware status нэмсэн; профилийг
+  range-ээр таслахгүй (validation-д хангалттай нотолгоо байхгүй), харин
+  extrapolation-ийг ESTIMATED гэж тодорхой харуулна.
+- `percentile: 30` (p30) production default хэвээр: p50 нь reference ROI
+  median-тай харьцуулахад байгалиасаа давуу; annotationгүй тул өөрчлөхгүй.
+- Detector threshold/NMS өөрчлөхгүй: TUM-д annotationгүй; overlapping laptop
+  box-ийг failure жишээ болгон хадгалсан.
+- Model/config/precision өөрчлөхгүй; speed хэмжилт нь одоогийн GPU f32 +
+  GPU depth baseline.
+
+## UNVERIFIED / blockers
+
+- Физик ruler/reference-тэй метрийн нарийвчлал; TUM Kinect нь reference
+  боловч physical truth биш.
+- TUM detector precision/recall/AP, 3D IoU/AP; tracking ID switch GT.
+- ARKitScenes 3DOD бүрэн evaluate (label mismatch).
+- 30 мин run, thermal, physical display, iPhone/USB/DroidCam, ESP32 ToF.
+- Linux frozen PyInstaller (static system Python libpython байхгүй); Windows CI
+  frozen build pass хэвээр.
+
+## 2026-12-17 Phone RGB-only production pipeline (branch `feat/measurement-quality-calibration`)
+
+Goal: production inference-д зөвхөн нэг гар утасны RGB камер болон intrinsic
+metadata ашиглах; ToF/ESP32/LiDAR/Kinect/ARKit sceneDepth/AVDepthData-г
+бүрэн салгах; phone RGB profile, physical reference workflow, replay
+benchmark/demo/artifacts-ыг нэмж, physical phone хэсгийг шударгаар
+UNVERIFIED гэж тэмдэглэх.
+
+### Progress
+
+- [x] **P1 Desktop RGB-only default.** `config/default_config.yaml` нь
+      `mode: rgb_only`, `fusion.enabled: false`, `serial.enabled: false`.
+      `src/app.py` legacy ToF/SerialReader-ийг зөвхөн `fusion.enabled: true`
+      үед lazy import хийнэ; default `run()` ToF/Serial ачаалахгүй.
+      `tests/test_app.py` (legacy fusion тестийг `src.sensor.esp32_tof`
+      monkeypatch болгосон), `tests/test_phone_rgb_only.py` static/runtime
+      contract-аар батална.
+- [x] **P2 Phone camera profile.** `src/calibration/phone_profile.py`:
+      `PhoneCameraProfile` (device_id, lens, zoom, resolution, orientation,
+      mirror, transport, intrinsics, calibration_id, square_mm, validated,
+      valid_working_range_m, model_id/hash, provenance), schema
+      `data/phone_benchmark/profile_schema.json`, template
+      `config/phone_profile.template.yaml`, atomic save + `.bak`,
+      `resolve_intrinsics` metadata mismatch шалгалт (zoom/orientation/mirror).
+- [x] **P3 RGB-only phone pipeline.** `scripts/phone_rgb_pipeline.py`:
+      live MJPEG/USB stream эсвэл video replay; `PhoneCameraProfile` +
+      scale profile binding; mismatch → `ESTIMATED` + reason; usable range
+      шалгалт; `VALIDATED`/`ESTIMATED`/`STALE`/`INVALID` status; CSV/summary,
+      demo MP4/screenshot/GIF; provenance `replay_fixture`, `phone_recorded`,
+      `reference_depth_used_in_runtime: false`, `external_depth_sensor_used: false`.
+- [x] **P4 Production uncertainty.** `src/geometry/spatial_3d.py` нэмэлт
+      `model_uncertainty_m` (validation RMSE) нь relative болон sampling
+      standard error-тэй квадрат нийлбэрээр нэгдэж, measurement ±σ-г бүрдүүлнэ;
+      desktop UI (`src/ui/main_window.py`), pipeline болон reference capture
+      дамжуулна. `tests/test_measurement_quality.py` квадрат нийлбэрийг шалгана.
+- [x] **P5 Physical reference workflow.** `scripts/phone_reference_capture.py`:
+      trials JSON/CSV, 30–100 fresh frame/зай, reference instrument/resolution/
+      uncertainty, `scale_observations.csv`, `trials_summary.csv`; протокол
+      `data/phone_benchmark/protocol.json` (0.3–3.0 м + 5 м хүртэл, тусдаа
+      calibration/validation/final holdout session). Бодит утасгүй тул бодит
+      туршилт хийгдээгүй; `per_trial.csv` нь `UNVERIFIED`.
+- [x] **P6 iOS RGB-only source.** `MeasurementPipeline.swift` нь
+      `depthSource = .monocular` + `CoreMLDepthProvider`; LiDAR provider,
+      sceneDepth/confidenceMap/AVDepthData код/UI хасагдсан;
+      `DepthSource` (OVM3DCore) нь зөвхөн `.monocular`;
+      `RGBIntrinsicDelivery.swift` AVFoundation intrinsic helper нэмсэн
+      (`// VERIFY-ON-MAC`). Linux дээр Swift `OVM3DCore` 94 тест pass;
+      iOS app compile/device **UNVERIFIED**.
+- [x] **P7 Replay benchmark, demo, artifacts.** TUM desk2 RGB 127 frame-ийг
+      phone pipeline-аар replay (profile `replay_tum_desk2.yaml`,
+      `calibrated: false`, phone биш): 127/0 error, GPU detector p50/p95
+      77.8/94.6 ms, depth 142.0/179.9 ms, E2E 229.0/281.2 ms, 4.01 FPS;
+      `laptop` 34 + `cup` 1 бүгд `ESTIMATED` (35). `results/phone_benchmark/*`
+      (baseline/final metrics, CSV, environment, 5 plots, pixel stats),
+      `results/demo/phone_rgb_only_demo.mp4` (127 frame, 1280×536, 10 fps,
+      12.7 s, decode 127/127), screenshot PNG, GIF 1.7 MB. TUM holdout
+      baseline MAE 560.5 → final 207.5 мм (offline evaluator), гэхдээ
+      phone-recorded accuracy биш. Production uncertainty ±1σ/±2σ coverage
+      78.8%/94.1% (TUM replay offline).
+- [x] **P8 Tests/ruff/Swift/self-test.** Python 196 passed, ruff clean,
+      Swift 94 passed, `--self-test` OK. CI PR #3 run `50055520475`
+      Ubuntu/Windows/Swift бүгд PASS.
+- [ ] **Physical phone (blocked).** iPhone 15 Pro Max USB/Wi-Fi stream,
+      бодит phone profile calibration, 0.3–5 м physical reference trials,
+      phone holdout accuracy, 30 мин thermal/device test — энэ орчинд
+      төхөөрөмж/stream байхгүй тул **UNVERIFIED**.
+- [ ] **iOS Mac build/device test (blocked).** Apple framework-ууд Linux дээр
+      compile хийх боломжгүй; `RGBIntrinsicDelivery` болон app UI-г Mac дээр
+      `xcodegen generate` + `xcodebuild`-ээр шалгана.
+
+### Decision log
+
+- Replay fixture-ийг `phone_recorded: false`, `replay_fixture: true`,
+  `physical_phone_holdout: UNVERIFIED` гэж бүх JSON/CSV/демо metadata-д
+  тодорхой тэмдэглэсэн; TUM holdout-ыг phone accuracy гэж тайлбарлахгүй.
+- `phone_profile` mismatch бүрд `ESTIMATED` + шалтгаан; replay profile
+  `calibrated: false` тул бүх live/replay хэмжилт `ESTIMATED` (буруу
+  `VALIDATED` шошго гаргахгүй).
+- Production uncertainty-д validation RMSE-г абсолют загварын алдаа болгон
+  нэмсэн (relative-only coverage 42.6% байсныг бодит 78.8% болгосон).
+- Legacy ESP32/ToF кодыг бүрэн устгахгүй (user backup/түүх хамгаалах);
+  харин default-аар унтрааж, desktop production модулиудаас импортыг
+  салгасан. iOS-д LiDAR/ARKit гүнийг source-оос хассан.

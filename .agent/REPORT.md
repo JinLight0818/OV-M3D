@@ -195,3 +195,159 @@ model/geometry regression тестүүд. UI/export нь бодит калибр
   compile/device.
 - Frozen PyInstaller package (static system Python).
 - PyTorch HF checkpoint vs OpenVINO parity (HF cache хоосон, татах шаардлагатай).
+
+---
+
+# 2026-12-17 — TUM RGB-D бодит видео benchmark
+
+## Товч дүгнэлт
+
+TUM RGB-D freiburg1_desk дээр monocular depth-ийн calibration (RGB-only
+inference) хийж, тусдаа validation-аар affine профайл сонгоод, өөр бичлэг
+freiburg1_desk2 holdout дээр baseline-тай харьцуулсан. Holdout MAE
+**560.5 мм → 207.5 мм (-63%)**, RMSE **619.4 → 305.3 мм (-51%)**, coverage
+**100% хэвээр**. 3–5 м bin-д affine extrapolation муудсан (554.7 → 748.7 мм)
+тул UI/status-д хүчинтэй мужнаас гадуурх хэмжилтийг `ESTIMATED
+(extrapolation)` болгож, `VALIDATED` гэж харуулахгүй болгосон.
+
+## Эх сурвалж ба split
+
+- `data/benchmark/protocol.json` (locked) ба `video_manifest.json`:
+  desk (CC BY 4.0) calibration 82 frame + validation 36 frame; desk2 holdout
+  127 frame; every 5th associated pair (Δt ≤ 20 ms); reference PNG/5000 m,
+  mask 0.3–5.0 m; model-д зөвхөн RGB.
+- ARKitScenes 3DOD: label (`cup/phone/laptop` байхгүй) ба 623.4 GB хэмжээгээр
+  NOT_APPLICABLE. OVM3D-Det demo: reference only. Challenge: `fair_walk.webm`
+  (CC BY 2.0), annotationгүй, qualitative/perf.
+
+## Baseline vs final (holdout desk2)
+
+| Metric | Baseline raw | Final affine | Change |
+|---|---:|---:|---:|
+| Bias | +535.7 мм | -89.1 мм | |bias| 6.0× бага |
+| MAE | 560.5 мм | 207.5 мм | -63% |
+| RMSE | 619.4 мм | 305.3 мм | -51% |
+| Median abs | 555.4 мм | 142.0 мм | -74% |
+| p95 | 981.9 мм | 652.4 мм | -34% |
+| Emax | 3091.6 мм | 2742.6 мм | -11% |
+| Coverage | 100.0% | 100.0% | ижил |
+
+- Fit: desk calibration 32,800 obs; validation 14,400 obs. Scale a=0.66019
+  val RMSE 294.7 мм; affine a=0.787514, b=-0.235202 м val RMSE 244.0 мм,
+  MAE 183.5 мм, p95 474.8 мм, bias -3.0 мм → affine сонгосон.
+- Holdout bin MAE (мм): 0.3–0.5: 564.7→106.5; 0.5–1: 548.3→132.6;
+  1–2: 558.1→201.0; 2–3: 611.9→394.7; 3–5: 554.7→748.7 (муудсан).
+- Object ROI proxy (annotationгүй): holdout laptop 45 box/43 valid/9 track,
+  MAE 515.1→208.1 мм, p95 860.8→494.5 мм. Detection precision/recall/F1,
+  3D IoU/AP: NOT_APPLICABLE.
+
+## Гүйцэтгэл ба UI
+
+- TUM RGB видео (640 frame 640×480@30fps, 50 measured frames, 3 warmup,
+  3 repeat, load ~6.1–7.7): GPU/GPU int1 median 6.08 FPS (det 65.97/78.66 ms,
+  depth 120.71/133.89 ms); GPU/GPU int2 6.13 FPS; CPU/GPU int1 3.22 FPS.
+- Real MainWindow offscreen 14.07 s TUM видео: 420 frame, display 31.2 FPS,
+  source 30 FPS, drop 0, paired 63 frame (4.48 measurement FPS), E2E
+  205.0/281.1 ms, frame age 313 ms, RSS 531.8 MB, first measurement 0.788 s,
+  pause/resume/seek0/step1 OK, threads stopped. Offscreen ≠ physical display.
+- Demo: `results/demo/ovm3d_reference_demo.mp4` (1920×540@10fps, 127 frame,
+  12.7 s, decode 127/127), `comparison.png`, `preview.gif` (2.1 MB).
+- Challenge fair_walk: 184 frame decode; 19 sampled frame-д label 0;
+  combined 6.15/5.34/5.33 FPS.
+
+## Гар утасны RGB-only систем (2026-12-17)
+
+### Production хил ба өөрчлөлт
+
+- Desktop default: `mode: rgb_only`, `fusion.enabled: false`,
+  `serial.enabled: false`; legacy `src.app` ToF/SerialReader нь зөвхөн
+  `fusion.enabled: true` үед lazy ачаалагдана. `src/ui`, `src/models`,
+  `src/media`, `src/geometry`, `src/calibration` дотор ESP32/ToF/sensor
+  импорт, LiDAR/sceneDepth/AVDepthData тэмдэгт байхгүй.
+- iOS source (`OVM3DApp/Sources`, `Sources/OVM3DCore`): ARKit нь зөвхөн RGB
+  `capturedImage` + `camera.intrinsics`-д; `MeasurementPipeline` нь
+  `.monocular` + `CoreMLDepthProvider`. `LiDARDepthProvider`,
+  `.sceneDepth`, `.smoothedSceneDepth`, `AVDepthData`, `confidenceMap`,
+  `LiDARDepthProvider`, `DepthSource.lidar` хасагдсан. AVFoundation
+  intrinsic matrix delivery-ийн `RGBIntrinsicDelivery.enableIfSupported(on:)`
+  helper нэмсэн (`// VERIFY-ON-MAC`; Linux дээр compile хийх боломжгүй).
+- Phone profile: `src/calibration/phone_profile.py` (`PhoneCameraProfile`)
+  device_id, lens, zoom, resolution, orientation, mirror, transport,
+  intrinsics, calibration_id, square_mm, validated, valid_working_range_m,
+  model_id/hash-ыг хадгалж, аль нэг нь таарахгүй бол `ESTIMATED` + шалтгаан
+  өгнө; atomic save + `.bak`. Schema:
+  `data/phone_benchmark/profile_schema.json`; template:
+  `config/phone_profile.template.yaml`.
+- `src/geometry/spatial_3d.py` uncertainty нь
+  `sqrt((relative_sigma*z)^2 + validation_RMSE^2 + standard_error^2)`
+  болж, production measurement-д validation загварын алдааг квадрат
+  нийлбэрээр оруулна.
+
+### Шинэ скрипт ба ажлын урсгал
+
+- `scripts/phone_rgb_pipeline.py`: RGB stream/video → profile/intrinsics
+  binding → depth model → detector → 3D measurement → CSV/summary/demo
+  MP4+screenshot+GIF; `replay_fixture`, `phone_recorded`,
+  `reference_depth_used_in_runtime: false`, `external_depth_sensor_used: false`.
+- `scripts/phone_reference_capture.py`: 0.3–5 м reference trial workflow,
+  30–100 fresh frame, reference instrument/resolution/uncertainty, split
+  (train/validation/holdout), `scale_observations.csv` + session JSON/CSV.
+- `scripts/phone_benchmark.py`: TUM replay offline evaluator, baseline/final
+  metrics, per-frame/per-object/per-trial CSV, environment, 5 plots,
+  pixel error/uncertainty coverage.
+- `data/phone_benchmark/{manifest,protocol,profile_schema}.json`,
+  `profiles/replay_tum_desk2.yaml`, `video/replay_tum_desk2_127f_10fps.mp4`.
+
+### Replay үр дүн (offline fixture; phone биш)
+
+- TUM desk2 127 frame RGB replay, `replay_tum_desk2.yaml` (`calibrated: false`)
+  + TUM final scale profile (`a=0.787514, b=-0.235202 м`,
+  usable 0.491–3.884 м): 127/0 error, profile compatible `true`,
+  detector p50/p95 77.8/94.6 ms, depth 142.0/179.9 ms, E2E 229.0/281.2 ms,
+  4.01 FPS (host load avg ~8.0–8.5, GPU/GPU). `laptop`: 34, `cup`: 1 —
+  35 measurement, бүгд `ESTIMATED` (replay profile calibrated биш).
+- Offline evaluator (TUM Kinect reference): baseline MAE 560.5 → final
+  207.5 мм, RMSE 619.4 → 305.3 мм, p95 981.9 → 652.4 мм,
+  bias +535.7 → -89.1 мм, coverage 100%; 3–5 м bin 554.7 → 748.7 мм
+  (extrapolation). Эдгээр нь replay fixture-ийн offline үр дүн бөгөөд
+  утасны физик нарийвчлал биш.
+- Uncertainty calibration (TUM replay, 1,829,439 sampled pixel):
+  production ±1σ 78.8% (nominal 68.3%), production ±2σ 94.1%
+  (nominal 95.4%); global RMSE ±1σ/±2σ 73.5%/91.0%; relative-only
+  42.6%/72.4%.
+- Demo: `results/demo/phone_rgb_only_demo.mp4` (1280×536, 10 fps, 127 frame,
+  12.7 s, decode 127/127), `phone_rgb_only_screenshot.png`,
+  `phone_rgb_only_preview.gif` (1.7 MB).
+- `results/phone_benchmark/per_trial.csv` нь бодит iPhone байхгүй тул
+  `status: UNVERIFIED` гэсэн мөртэй; `data/phone_benchmark/manifest.json`
+  дахь USB/Wi-Fi live entry-үүд мөн `UNVERIFIED`.
+
+## Тест ба CI
+
+- Python: **196 passed**; ruff clean; Swift: **94 passed**; desktop
+  `--self-test` OK (ViewTransform, MainWindow, Detector CPU, Depth).
+- Шинэ: `tests/test_phone_rgb_only.py` (RGB-only static/runtime contract,
+  phone profile, replay pipeline/capture, demo outputs),
+  `tests/test_phone_benchmark_artifacts.py` (manifest/protocol/provenance/
+  required artifacts), `tests/test_measurement_quality.py` квадрат нийлбэр;
+  `tests/test_app.py` legacy ToF тест lazy import-той нийцүүлсэн.
+- CI/PR: https://github.com/JinLight0818/OV-M3D/pull/3 (base main);
+  run `50055520475` Ubuntu 24.04/Windows/Swift-core бүгд PASS
+  (196 Python + 94 Swift). PR #1, #2 өмнөх шат хэрэглэгчээр merge хийгдсэн
+  (`fffe8e8`, `d222948`).
+
+## UNVERIFIED
+
+- Физик ruler/reference-тэй метрийн нарийвчлал (TUM Kinect нь reference,
+  physical ground truth биш).
+- Detector annotation/GT, 3D box AP, tracking ID-switch GT.
+- ARKitScenes 3DOD, 30 мин/thermal, physical display, iPhone/USB/DroidCam,
+  ESP32 ToF, Linux frozen build.
+- Гар утасны RGB-only: physical iPhone 15 Pro Max USB/Wi-Fi stream, phone
+  camera profile (checkerboard intrinsic + lens/zoom/resolution/orientation),
+  0.3–5 м физик ruler reference trials, phone holdout accuracy, 30 мин
+  thermal/device test — бүгд **UNVERIFIED**.
+- iOS app native compile/device test (`xcodegen generate` + `xcodebuild`,
+  `RGBIntrinsicDelivery` helper) — Linux дээр боломжгүй тул **UNVERIFIED**.
+- TUM phone replays нь `phone_recorded: false`; утасны нарийвчлал гэж
+  батлагдахгүй.

@@ -1,0 +1,103 @@
+{
+  "created_at_utc": "2026-12-17T11:53:17.430052+00:00",
+  "commit": "e7f4bbdcd43e74455fe8dbdd1c5dc23ac7bb1e60",
+  "branch": "feat/measurement-quality-calibration",
+  "host": {
+    "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.43",
+    "machine": "x86_64",
+    "cpu_count": 12,
+    "cpu_model": "Intel(R) Core(TM) 5 120U",
+    "ram_total_gb": 16.39
+  },
+  "software": {
+    "python": "3.12.16",
+    "openvino": {
+      "version": "2026.1.0-21367-63e31528c62-releases/2026/1",
+      "available_devices": [
+        "CPU",
+        "GPU"
+      ]
+    },
+    "opencv": "4.11.0",
+    "pyside6": "6.12.1"
+  },
+  "load_average_at_environment_capture": [
+    6.58056640625,
+    6.01123046875,
+    5.66748046875
+  ],
+  "models": {
+    "depth": {
+      "profile_version": 1,
+      "backend": "openvino",
+      "model_id": "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf",
+      "model_hash": "876febbac26e5649bc042f013224a6b2982162716bb74dbc87bc61b41986c042",
+      "input_size": [
+        518,
+        392
+      ],
+      "preprocessing_id": "letterbox_center_resize_cubic_replicate_rgb_imagenet",
+      "normalization": {
+        "mean": [
+          0.485,
+          0.456,
+          0.406
+        ],
+        "std": [
+          0.229,
+          0.224,
+          0.225
+        ]
+      },
+      "units": "m",
+      "output_convention": "axial_depth_estimated",
+      "metric": true,
+      "train_focal_px": null,
+      "focal_reference_width": 640.0,
+      "depth_scale": 1.0
+    },
+    "detector": {
+      "requested_device": "GPU",
+      "actual_device": "GPU (OpenVINO)",
+      "fallback_reason": "",
+      "input_size": 640,
+      "labels": [
+        "cup",
+        "phone",
+        "laptop"
+      ],
+      "interval": 1
+    }
+  },
+  "dataset_archives": {
+    "tum_freiburg1_desk": "e983d6830916e66dc4a46a71368046b149b283de87769690e7aa4e0b9483530c",
+    "tum_freiburg1_desk2": "a569e4cb453a3cd9285bc985fcb109e65f055c75b33a4b155acd9a68d96b77d2",
+    "challenge_fair_walk": "39e14add19b3d819f2e82a658402e9ab10453bebfa4d71495e98f61e33adf709"
+  },
+  "protocol_locked": true,
+  "run_conditions_note": "Shared host with another training process; FPS/latency numbers are for this recorded load condition, not a quiet-machine guarantee.",
+  "ui_video_run": {
+    "first_model_loaded_s": 0.561,
+    "first_measurement_s": 0.788,
+    "duration_actual_s": 14.066,
+    "display_fps": 31.2,
+    "dropped_frames": 0,
+    "measurement_fps_estimate": 4.48,
+    "end_to_end_mean_ms": 204.99,
+    "end_to_end_p95_ms": 281.13,
+    "rss_peak_mb": 531.8,
+    "profile_applied": true
+  },
+  "reproduce": [
+    "curl -fL -o data/benchmark/raw/rgbd_dataset_freiburg1_desk.tgz https://cvg.cit.tum.de/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_desk.tgz",
+    "curl -fL -o data/benchmark/raw/rgbd_dataset_freiburg1_desk2.tgz https://cvg.cit.tum.de/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_desk2.tgz",
+    "tar -xzf data/benchmark/raw/rgbd_dataset_freiburg1_desk.tgz -C data/benchmark/raw && tar -xzf data/benchmark/raw/rgbd_dataset_freiburg1_desk2.tgz -C data/benchmark/raw",
+    ".venv-desktop/bin/python scripts/rgbd_benchmark.py fit-profile --dataset tum_freiburg1_desk --device GPU --out-profile results/benchmark/final_profile.yaml --out-json results/benchmark/calibration_fit.json",
+    ".venv-desktop/bin/python scripts/rgbd_benchmark.py run --dataset tum_freiburg1_desk2 --split holdout --device GPU --with-detector GPU --out-json results/benchmark/baseline_metrics.json --out-csv results/benchmark/baseline_per_frame.csv --out-objects results/benchmark/baseline_per_object.csv",
+    ".venv-desktop/bin/python scripts/rgbd_benchmark.py run --dataset tum_freiburg1_desk2 --split holdout --device GPU --with-detector GPU --profile results/benchmark/final_profile.yaml --out-json results/benchmark/final_metrics.json --out-csv results/benchmark/final_per_frame.csv --out-objects results/benchmark/final_per_object.csv",
+    ".venv-desktop/bin/python scripts/rgbd_benchmark.py plots --dir results/benchmark",
+    ".venv-desktop/bin/python scripts/make_demo.py",
+    "QT_QPA_PLATFORM=offscreen .venv-desktop/bin/python scripts/ui_video_check.py --video data/benchmark/video/tum_freiburg1_desk2_rgb_30fps.mp4 --profile results/benchmark/final_profile.yaml --out results/benchmark/ui_video_run.json --duration 14"
+  ],
+  "measurement_code_note": "Runs executed on feature branch base e7f4bbd production inference code (model/config unchanged) with new benchmark scripts; range-aware status flag added after benchmark run and does not alter depth metrics."
+}

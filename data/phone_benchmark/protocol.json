@@ -1,0 +1,107 @@
+{
+  "protocol_version": 1,
+  "locked": true,
+  "created_at_utc": "2026-12-17T12:29:20.289257+00:00",
+  "scope": "Physical iPhone 15 Pro Max RGB-only measurement validation",
+  "runtime_contract": {
+    "input": "one phone RGB camera stream or phone-recorded RGB video",
+    "forbidden_runtime_inputs": [
+      "ToF",
+      "ESP32",
+      "LiDAR",
+      "ARKit sceneDepth",
+      "smoothedSceneDepth",
+      "AVDepthData",
+      "Kinect",
+      "external distance sensor",
+      "reference depth"
+    ],
+    "allowed_metadata": [
+      "camera intrinsics",
+      "focal length",
+      "resolution",
+      "orientation",
+      "zoom/lens",
+      "exposure/focus if available"
+    ],
+    "reference_depth_policy": "offline evaluator / calibration only; never runtime scale lookup or hidden correction"
+  },
+  "camera_setting_freeze": {
+    "device": "iPhone 15 Pro Max",
+    "lens": "rear wide 1x (to be verified on device)",
+    "zoom": 1.0,
+    "resolution": "fixed per session",
+    "orientation": "locked per session",
+    "change_policy": "any lens/zoom/resolution/orientation/mirror change invalidates phone profile; measurements become ESTIMATED with mismatch reason until recalibration"
+  },
+  "physical_reference_protocol": {
+    "measurement": "axial Z from camera optical center to camera-facing object surface, measured by ruler/tape with recorded resolution/uncertainty",
+    "distances_m": [
+      0.3,
+      0.5,
+      0.75,
+      1.0,
+      1.25,
+      1.5,
+      2.0,
+      2.5,
+      3.0,
+      3.5,
+      4.0,
+      5.0
+    ],
+    "frames_per_distance": "30-100 fresh frames; adjacent frames are repeatability not independent trials",
+    "splits": {
+      "calibration": "separate physical session with reference distances outside validation/holdout",
+      "validation": "separate session; used only for profile model selection/range",
+      "final_holdout": "different day/lighting/lens position/room; never used for fit or threshold tuning"
+    },
+    "objects": [
+      "cup",
+      "phone",
+      "laptop",
+      "known planar targets"
+    ],
+    "conditions": [
+      "center view",
+      "off-axis/edge",
+      "near/far",
+      "lighting variation",
+      "partial occlusion",
+      "motion"
+    ],
+    "capture_command": ".venv-desktop/bin/python scripts/phone_reference_capture.py --source http://<phone-ip>:4747/video --profile data/phone_benchmark/profiles/<iphone_profile>.yaml --trials <trials.json> --frames 30 --out-dir data/phone_benchmark/raw/<session>",
+    "metrics": [
+      "MAE",
+      "RMSE",
+      "bias",
+      "median_abs",
+      "p95_abs",
+      "Emax",
+      "relative_mae_pct",
+      "coverage",
+      "per_trial",
+      "per_object_roi"
+    ],
+    "current_status": "UNVERIFIED — no physical iPhone/iPad attached; no physical reference trials collected"
+  },
+  "offline_replay_fixture": {
+    "dataset": "TUM RGB-D freiburg1_desk2 (historical holdout; not re-tuned)",
+    "role": "RGB-only replay fixture through phone pipeline + offline evaluator; NOT physical phone accuracy",
+    "baseline": "raw monocular metric depth (scale=1, shift=0)",
+    "final": "frozen TUM affine scale profile results/benchmark/final_profile.yaml (a=0.787514, b=-0.235202 m, usable 0.491-3.884 m)",
+    "phone_profile": "data/phone_benchmark/profiles/replay_tum_desk2.yaml (calibrated=false fixture profile)",
+    "provenance": "phone_recorded=false; physical_phone_holdout=UNVERIFIED"
+  },
+  "acceptance_targets": {
+    "suggested_engineering_targets_not_guaranteed": {
+      "0.3-1.0m": "study target 20-30 mm MAE (not guaranteed)",
+      "1.0-3.0m": "study target 50 mm MAE (not guaranteed)",
+      "3-5m": "separate extrapolation evaluation; no validated precision claim"
+    },
+    "integrity": "0 stale/invalid/uncalibrated measurements labeled VALIDATED",
+    "coverage": "report valid measurement coverage; no accuracy claim from dropped samples",
+    "speed": "report source/received/decode/inference/measurement/preview FPS and p50/p95 latency separately",
+    "live_phone": "requires real device run; remains UNVERIFIED until recorded"
+  }
+}

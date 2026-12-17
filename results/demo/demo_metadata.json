@@ -1,0 +1,79 @@
+{
+  "created_at_utc": "2026-12-17T11:44:49.469023+00:00",
+  "dataset": "tum_freiburg1_desk2",
+  "source_url": "https://cvg.cit.tum.de/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_desk2.tgz",
+  "license": "CC BY 4.0",
+  "attribution": "J. Sturm et al., RGB-D SLAM (IROS 2012)",
+  "profile": {
+    "calibration_id": "1bb6be846a87e2d9",
+    "scale": 0.7875138485849272,
+    "shift_m": -0.23520174844418398,
+    "model": "affine",
+    "validated": true
+  },
+  "model": {
+    "profile_version": 1,
+    "backend": "openvino",
+    "model_id": "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf",
+    "model_hash": "876febbac26e5649bc042f013224a6b2982162716bb74dbc87bc61b41986c042",
+    "input_size": [
+      518,
+      392
+    ],
+    "preprocessing_id": "letterbox_center_resize_cubic_replicate_rgb_imagenet",
+    "normalization": {
+      "mean": [
+        0.485,
+        0.456,
+        0.406
+      ],
+      "std": [
+        0.229,
+        0.224,
+        0.225
+      ]
+    },
+    "units": "m",
+    "output_convention": "axial_depth_estimated",
+    "metric": true,
+    "train_focal_px": null,
+    "focal_reference_width": 640.0,
+    "depth_scale": 1.0
+  },
+  "detector": {
+    "device": "GPU (OpenVINO)",
+    "input_size": 640,
+    "labels": [
+      "cup",
+      "phone",
+      "laptop"
+    ]
+  },
+  "depth_device": "GPU",
+  "panels": [
+    "RGB + overlay",
+    "Predicted depth (m)",
+    "GT Kinect reference depth (m)"
+  ],
+  "written_frames": 127,
+  "decoded_frames": 127,
+  "decode_shapes": [
+    [
+      540,
+      1920,
+      3
+    ]
+  ],
+  "requested_fps": 10.0,
+  "opencv_reported_fps": 10.0,
+  "duration_s": 12.7,
+  "resolution": [
+    1920,
+    540
+  ],
+  "processing_seconds": 32.67622244600352,
+  "rendered_fps": 3.886618173501043,
+  "preview_gif_frames": 43,
+  "detection_rows": 45,
+  "note": "GT Kinect depth used only for evaluation overlay; never fed to model or scale lookup."
+}

@@ -1,0 +1,37 @@
+{
+  "video": "assets/samples/video/fair_walk.webm",
+  "source": "Wikimedia Commons Neshoba County Fair short video, Natalie Maynor, CC BY 2.0",
+  "decoded_frames": 184,
+  "frame_count_expected": 184,
+  "sampled_detector_frames": 19,
+  "label_detection_counts": {},
+  "sample_detections": [],
+  "detector_config": {
+    "device": "GPU (OpenVINO)",
+    "input_size": 640,
+    "labels": [
+      "cup",
+      "phone",
+      "laptop"
+    ],
+    "confidence": 0.1
+  },
+  "annotation_status": "No supported-class ground truth annotations; precision/recall NOT_APPLICABLE",
+  "runs": [
+    {
+      "load": 6.94
+    },
+    {
+      "load": 6.84
+    },
+    {
+      "load": 7.46,
+      "detector_mean_ms": 73.8,
+      "detector_p95_ms": 83.74,
+      "depth_mean_ms": 136.74,
+      "depth_p95_ms": 150.8,
+      "combined_fps": 5.33
+    }
+  ],
+  "note": "Outdoor challenge video, no depth ground truth; latency/decode/qualitative only."
+}

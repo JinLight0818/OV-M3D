@@ -53,10 +53,9 @@ final class MeasurementPipeline: NSObject, ARSessionDelegate {
     private var lastRuntimeErrorTime: TimeInterval = 0
 
     override init() {
-        // VERIFY-ON-MAC: sceneDepth capability and the actual depthMap pixel format.
-        let lidarSupported = ARWorldTrackingConfiguration
-            .supportsFrameSemantics(.sceneDepth)
-        depthSource = lidarSupported ? .lidar : .monocular
+        // RGB-only production pipeline: ARKit is used only for the RGB camera image
+        // and its camera intrinsics metadata, never for depth sensors.
+        depthSource = .monocular
         super.init()
         session.delegate = self
     }
@@ -75,16 +74,12 @@ final class MeasurementPipeline: NSObject, ARSessionDelegate {
             } catch {
                 detectorProblem = error.localizedDescription
             }
-            if depthSource == .monocular {
-                do {
-                    depthProvider = try CoreMLDepthProvider()
-                    availability.depthModelAvailable = true
-                } catch {
-                    depthProblem = error.localizedDescription
-                }
-            } else {
-                depthProvider = LiDARDepthProvider()
+            do {
+                // VERIFY-ON-MAC: Core ML metric depth model must be bundled/compiled.
+                depthProvider = try CoreMLDepthProvider()
                 availability.depthModelAvailable = true
+            } catch {
+                depthProblem = error.localizedDescription
             }
             availability.detectorMessage = detectorProblem
             availability.depthMessage = depthProblem
@@ -120,9 +115,7 @@ final class MeasurementPipeline: NSObject, ARSessionDelegate {
         configuration.worldAlignment = .gravity
         configuration.planeDetection = []
         configuration.environmentTexturing = .none
-        if depthSource == .lidar {
-            configuration.frameSemantics.insert(.sceneDepth)
-        }
+        // RGB-only: never request depth frame semantics; Core ML monocular depth only.
         processingQueue.async { [weak self] in
             self?.hasReportedRunning = false
         }
@@ -408,7 +401,7 @@ final class MeasurementPipeline: NSObject, ARSessionDelegate {
         // VERIFY-ON-MAC: device-orientation mapping and ARSCNView crop must agree.
         let sourceID = "\(depthSource.rawValue)|\(rotation.rawValue)|\(imageSize.width)x\(imageSize.height)"
         let frameIndex = frameCounter
-        let measurementScale = depthSource == .monocular ? scale : 1
+        let measurementScale = scale
         let measurements = (try? analyzer.analyze(
             detections: detections,
             depth: rawDepth,
@@ -472,7 +465,7 @@ final class MeasurementPipeline: NSObject, ARSessionDelegate {
             depthDevice: depthProvider.deviceLabel,
             detectorDevice: detector?.deviceLabel ?? "Загваргүй",
             prompts: activeClasses,
-            calibrated: depthSource == .lidar ? true : calibrated,
+            calibrated: calibrated,
             scale: measurementScale,
             fps: fpsEMA,
             latencyMilliseconds: (completed - startTime) * 1000,

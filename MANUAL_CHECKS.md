@@ -10,8 +10,8 @@
 ### 0. Linux дээр аль хэдийн шалгагдсан
 
 - [x] `QT_QPA_PLATFORM=offscreen .venv-desktop/bin/python -m pytest -q` —
-      126 passed (USB/UI/timing fake source-ууд орно).
-- [x] `.venv-desktop/bin/python -m ruff check src tests scripts/bench_pipeline.py`
+      196 passed (USB/UI/timing fake source, phone RGB-only/profile/pipeline/benchmark тестүүд орно).
+- [x] `.venv-desktop/bin/python -m ruff check src tests scripts hooks`
       — All checks passed.
 - [x] `bash -n scripts/iphone_usb.sh` — syntax OK.
 - [x] `.venv-desktop/bin/shellcheck scripts/iphone_usb.sh scripts/fetch_models.sh`
@@ -177,7 +177,7 @@ Linux дээр `swift test` ажиллана. Доорх зүйлсийг Mac б
 
 ## 0. Linux дээр хийгдсэн шалгалт
 
-- [x] `swift test` — 90 тест, 0 failure (Apple framework-гүй `OVM3DCore`).
+- [x] `swift test` — 94 тест, 0 failure (Apple framework-гүй `OVM3DCore`).
 - [x] `python3 -m py_compile scripts/export_coreml.py`.
 - [x] `bash -n scripts/fetch_models.sh`.
 - [x] `swift build` (Linux, debug) — success.
@@ -216,27 +216,32 @@ Linux дээр `swift test` ажиллана. Доорх зүйлсийг Mac б
 - [ ] Камерын preview болон box overlay хоорондын зөрүү бүх orientation дээр
       харагдахгүй (доорхи orientation шалгалт).
 
-## 3. LiDAR зам (iPhone/iPad Pro)
+## 3. Production RGB-only — LiDAR/sceneDepth хасагдсан эсэх
 
-- [ ] HUD дээр "LiDAR" гэж харагдана; "Калибровкгүй" гэсэн анхааруулга
-      **гарахгүй** (LiDAR-д масштаб шаардлагагүй).
-- [ ] `ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)` үнэн.
-      `// VERIFY-ON-MAC` — ARDepthData-ийн depthMap нь Float32 метр,
-      confidenceMap нь 0/1/2 гэдгийг Xcode debugger/PixelFormat-оор шалгана.
-- [ ] `ARSCNView`-ийн камер ба overlay нь aspect-fill crop-той яг таарна.
-      `// VERIFY-ON-MAC` — `AspectFillMapper` ба ARSCNView дэлгэцийн
-      coordinate space.
-- [ ] 0.5, 1.0, 2.0, 3.0 м зайд хавтгай объект тавьж, объектын зайг туузаар
-      харьцуулна. Зорилт: **±3%** дотор. Хүснэгтэнд бичнэ.
-- [ ] Ruler A→B-г 0.5, 1.0, 2.0, 3.0 м дээр шалгана; ΔXYZ тэмдэг зөв.
-- [ ] 0.30 м-ээс ойрхон хоёр объект улаан шугам/анхааруулгатай; 0.31 м дээр
-      анхааруулгагүй.
-- [ ] Гэрэлтүүлэг муу, хар гадаргуу, тунгалаг шилэн дээр LiDAR-ийн алдаа
-      өсөхийг тэмдэглэнэ.
-- [ ] LiDAR "Зай" → нэг цэгийн шалгалт: таамагласан ба туузаар хэмжсэн зай,
-      алдаа ±3% дотор.
+`2026-12-17`-ны өөрчлөлтөөр iPhone апп-ын production inference нь зөвхөн
+RGB камер + intrinsic metadata ашигладаг. LiDAR, ARKit `sceneDepth`,
+`smoothedSceneDepth`, `AVDepthData`, `confidenceMap`, `LiDARDepthProvider`
+кодыг app source-оос бүрэн хассан; `DepthSource` нь зөвхөн `.monocular`.
 
-## 4. Монокуляр зам (LiDARгүй iPhone)
+- [ ] Mac дээр `xcodegen generate && xcodebuild ... build` амжилттай;
+      `OVM3DApp/Sources` болон `Sources/OVM3DCore`-д дээрх тэмдэгтүүд
+      байхгүйг `rg -n "sceneDepth|smoothedSceneDepth|AVDepthData|LiDAR|\.lidar"`
+      (хоосон гаралт) болон Linux дээрх
+      `pytest -q tests/test_phone_rgb_only.py` static scan-аар батална.
+- [ ] Цонх/UI дээр LiDAR калибровк эсвэл LiDAR гүний эх сурвалжийн сонголт
+      байхгүй; зөвхөн RGB монокуляр гүн болон "Масштаб тохируулаагүй"
+      анхааруулга харагдана.
+- [ ] `MeasurementPipeline` нь `.monocular` + `CoreMLDepthProvider`-ийг л
+      ачаалж, ARKit-ийг RGB `capturedImage` болон `camera.intrinsics`-д л
+      ашиглаж байгааг Xcode debugger-ээр шалгана. `// VERIFY-ON-MAC`.
+- [ ] `RGBIntrinsicDelivery.enableIfSupported(on:)` нь
+      `isCameraIntrinsicMatrixDeliverySupported` / `isCameraIntrinsicMatrixDeliveryEnabled`
+      API-г дуудаж, AVFoundation intrinsic matrix ирж байгааг Mac/device дээр
+      шалгана. `// VERIFY-ON-MAC` — Linux дээр compile хийх боломжгүй.
+- [ ] Камерын зөвшөөрөл өгөхгүй, interruption, background→foreground үед
+      LiDAR/ARKit sceneDepth-тэй холбоотой crash/мессеж гарахгүй.
+
+## 4. RGB-only монокуляр зам (бүх iPhone)
 
 - [ ] HUD дээр "Монокуляр"; "Масштаб тохируулаагүй" улбар шар анхааруулга
       гарна.
@@ -312,10 +317,9 @@ Linux дээр `swift test` ажиллана. Доорх зүйлсийг Mac б
 
 ## 8. Thermal / 10 минутын туршилт
 
-- [ ] 10 минут тасралтгүй LiDAR хэмжилт; HUD-ийн thermal state "Хэвийн" →
-      "Бага зэрэг дулаан" руу шилжиж болно, crash/black preview гарахгүй.
-- [ ] 10 минут монокуляр (inference + depth) ажиллуулж, HUD latency/FPS
-      уналтыг тэмдэглэнэ.
+- [ ] 10 минут тасралтгүй RGB-only монокуляр (inference + depth) ажиллуулж,
+      HUD thermal state "Хэвийн" → "Бага зэрэг дулаан" руу шилжиж болно,
+      latency/FPS уналт, crash/black preview гарахгүйг тэмдэглэнэ.
 - [ ] serious/critical үед processing interval буурч, апп хариу үйлдэлтэй
       хэвээр; ямар ч тохиолдолд main thread дээр inference хийхгүй.
 - [ ] Thermal state буцаж nominal болоход хурд сэргэнэ (эсвэл дахин
@@ -325,8 +329,10 @@ Linux дээр `swift test` ажиллана. Доорх зүйлсийг Mac б
 
 - [ ] ARSCNView camera preview болон `AspectFillMapper`-ийн aspect-fill
       нийцэл (portrait + landscape).
-- [ ] `ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)`,
-      `.sceneDepth` frameSemantics, `ARDepthData` Float32/confidence 0/1/2.
+- [ ] `RGBIntrinsicDelivery.enableIfSupported(on:)`:
+      `isCameraIntrinsicMatrixDeliverySupported` /
+      `isCameraIntrinsicMatrixDeliveryEnabled` болон intrinsic matrix-ийн
+      утга RGB хүрээтэй нийцэж байгааг Mac/device дээр шалгана.
 - [ ] UIDevice orientation → `ImageRotation` (clockwise/counterClockwise/up/down)
       болон `CameraIntrinsics.rotated`-той нийцэх.
 - [ ] `CIImage.oriented` + `ImageFactory` rotated image/intrinsics scale.
@@ -343,15 +349,17 @@ Linux дээр `swift test` ажиллана. Доорх зүйлсийг Mac б
       package resolution/network required.
 - [ ] `UserDefaults` calibration key per model identifier + native resolution.
 - [ ] Documents/OVM3D share sheet opens Files and exports UTF-8 BOM CSV.
+- [ ] Production app-д LiDAR/sceneDepth/AVDepthData/`DepthSource.lidar` код
+      болон UI байхгүй; `DepthSource` нь зөвхөн `.monocular`.
 
 ## 10. Алдаа бүртгэх
 
 | Огноо | Төхөөрөмж / iOS | Загвар | Зай (м) | Гүн | Хэмжсэн (м) | Алдаа % | Тэмдэглэл |
 |---|---|---|---:|---|---:|---:|---|
-| | | LiDAR / mono | 0.5 | | | | |
-| | | LiDAR / mono | 1.0 | | | | |
-| | | LiDAR / mono | 2.0 | | | | |
-| | | LiDAR / mono | 3.0 | | | | |
+| | | RGB mono | 0.5 | | | | |
+| | | RGB mono | 1.0 | | | | |
+| | | RGB mono | 2.0 | | | | |
+| | | RGB mono | 3.0 | | | | |
 
 ## 11. Desktop detector speed / tracking
 
@@ -460,3 +468,150 @@ camera/display.
       Python 3.12 эсвэл Windows CI дээр `python scripts/build_desktop.py
       --out frozen-dist --self-test` ажиллуулж, гарсан executable дээр
       `--self-test`, `--diagnose` шалгана.
+
+## 13. Real-video TUM RGB-D benchmark ба demo (2026-12-17)
+
+`// UNVERIFIED` — automated/offscreen болон энэ машин дээрх TUM RGB-D
+туршилт; доорх физик reference, бодит дэлгэц/камер, 30 минутын run хэрэглэгч
+өөрөө батална.
+
+- [ ] **TUM дахин татах ба hash.** `data/benchmark/video_manifest.json`-ийн
+      `download_instructions`-ийг ажиллуулж, `sha256sum` нь
+      `e983d683…` (desk) ба `a569e4cb…` (desk2)-тэй таарч байгааг шалгана.
+      `data/benchmark/raw/` Git-д орохгүй (`.gitignore`).
+- [ ] **Protocol хөндөхгүй.** `data/benchmark/protocol.json`-ийг өөрчлөхгүй;
+      calibration=desk first 70% (82 frame), validation=desk last 30%
+      (36 frame), holdout=desk2 (127 frame). Reference depth-г model-ийн оролт,
+      scale lookup, runtime validity болгон ашиглахгүй.
+- [ ] **Baseline/final reproduce.** `README-desktop.md` дахь `rgbd_benchmark.py`
+      командуудыг дараалан ажиллуулж, `results/benchmark/final_metrics.json`-ийг
+      харьцуулна. Хүлээгдэж буй (recorded): holdout 29,184,389 pixel,
+      coverage 100%, baseline MAE 560.5 мм → final 207.5 мм; RMSE 619.4 → 305.3 мм.
+      GPU/load өөр бол latency өөр байж болно; accuracy нь ижил байх ёстой.
+- [ ] **3–5 м extrapolation.** `accuracy_vs_distance.png` болон final per-frame
+      bin-д 3–5 м-д final MAE 748.7 мм (baseline 554.7 мм) болж муудсаныг харна.
+      Профайлын usable range 0.491–3.884 м; гадуурх хэмжилт UI-д `ESTIMATED
+      (extrapolation)` гэж гарах ёстой (`test_measurement_outside_profile_usable_range_is_estimated_extrapolation`).
+- [ ] **Demo decode ба харагдац.** `results/demo/ovm3d_reference_demo.mp4`-ийг
+      VLC/ffplay-ээр бүрэн тоглуулж, 127 frame, 1920×540, 10 fps, 12.7 s,
+      3 panel (RGB+overlay, predicted depth, GT Kinect) зөв харагдаж байгааг
+      шалгана. `ffprobe` болон OpenCV decode 127/127 болсон. GIF preview-г
+      хэт том эсвэл тасарсан эсэхийг шалгана.
+- [ ] **Бодит дэлгэц дээр UI.** Offscreen тест нь physical display биш.
+      TUM RGB видео (эсвэл `data/benchmark/video/tum_freiburg1_desk2_rgb_30fps.mp4`)-г
+      `ov-m3d-desktop` дээр нээж, Side-by-Side, pause/resume/seek/step,
+      snapshot/CSV/JSON, Record товч, HUD display/measurement FPS, `хуучирсан
+      (N кадр)` төлөв, object table `±` uncertainty-г нүдээр шалгана.
+- [ ] **Бодит reference accuracy.** TUM Kinect нь reference боловч физик
+      хэмжилт биш. Туузаар хэмжсэн target/object-той харьцуулж G3–G10-ийн
+      MAE/RMSE/p95/Emax/coverage-г тусад нь бүртгэнэ; одоогоор UNVERIFIED.
+- [ ] **Challenge видео.** `assets/samples/video/fair_walk.webm` (CC BY 2.0,
+      184 frame) бүрэн decode; 19 sampled frame-д `cup/phone/laptop` илрээгүй.
+      Гадаа/гэрэлтүүлэг/өөр объектод detector-ийн бодит recall-г annotationгүй
+      тул батлахгүй.
+- [ ] **Урт хугацаа ба thermal.** 30 минут тасралтгүй, source switch ≥20,
+      record/export-той ачаалалд memory growth/thermal/deadlock шалгана.
+      Одоогийн хамгийн урт offscreen run: 14.07 s (420 frame, RSS 531.8 MB).
+- [ ] **CI.** PR #2 (эсвэл шинэ PR) дээр Ubuntu/Windows/Swift job pass эсэхийг
+      шалгана; TUM raw dataset/модель CI-д татахгүй (offline fixtures л).
+
+## 14. Гар утасны RGB-only pipeline, profile ба physical reference (2026-12-17)
+
+> **UNVERIFIED:** энэ орчинд iPhone 15 Pro Max, Apple USB төхөөрөмж, DroidCam
+> stream байгаагүй (`lsusb`-д Apple төхөөрөмж алга, `usbmuxd` inactive,
+> `iproxy`/`idevice_id` суугаагүй, LAN `192.168.0.129/24` дээр
+> `192.168.0.224:4747` хариу өгөөгүй). `/dev/video0` HP webcam-ийн линз
+> хаалттай (mean ~1.7) байсан тул объектын туршилтад ашиглаагүй. Доорх
+> автомат шалгалт нь TUM RGB replay fixture дээр л хийгдсэн бөгөөд
+> **утасны бичлэг ч биш, физик нарийвчлал ч биш**.
+
+- [x] RGB-only static contract: `config/default_config.yaml` нь
+      `mode: rgb_only`, `fusion.enabled: false`, `serial.enabled: false`;
+      `src/ui`, `src/models`, `src/media`, `src/geometry`, `src/calibration`
+      дотор `src.sensor`/`esp32_tof`/`SerialReader`/`ToFFusion`/sceneDepth/
+      AVDepthData/LiDAR импорт байхгүй; `src.app` default `run()` ToF/Serial
+      ачаалахгүй. `tests/test_phone_rgb_only.py`.
+- [x] iOS static contract: `OVM3DApp/Sources` болон `Sources/OVM3DCore`-д
+      LiDAR/sceneDepth/smoothedSceneDepth/AVDepthData/AVCaptureDepthDataOutput/
+      confidenceMap/LiDARDepthProvider/.lidar тэмдэгт байхгүй;
+      `MeasurementPipeline` нь `.monocular` + `CoreMLDepthProvider`;
+      `RGBIntrinsicDelivery.swift` нэмэгдсэн (`// VERIFY-ON-MAC`).
+- [x] Phone profile binding: `PhoneCameraProfile` нь device_id, lens, zoom,
+      resolution, orientation, mirror, transport, intrinsics, calibration_id,
+      model hash, usable range-ыг хадгалж, аль нэг нь таарахгүй бол
+      `ESTIMATED`/fallback болон шалтгаан өгнө. Atomic save + `.bak`.
+      `tests/test_phone_rgb_only.py`.
+- [x] Replay pipeline (offline fixture, phone биш):
+      `scripts/phone_rgb_pipeline.py` TUM desk2 127 frame replay-д
+      profile compatible `true`, 127/0 error, GPU detector p50/p95 77.8/94.6 ms,
+      depth 142.0/179.9 ms, E2E 229.0/281.2 ms, 4.01 FPS (host load ~8.0–8.5);
+      `status_counts`: 35 `ESTIMATED` (replay profile calibrated биш);
+      `reference_depth_used_in_runtime: false`, `external_depth_sensor_used: false`,
+      `phone_recorded: false`, `live_phone_verified: false`.
+- [x] Demo export: `results/demo/phone_rgb_only_demo.mp4` 127 frame, 1280×536,
+      10 fps, 12.7 s; screenshot PNG ба GIF; `ffprobe`/OpenCV decode 127/127.
+- [x] Benchmark artifacts: `data/phone_benchmark/{manifest,protocol,profile_schema}.json`,
+      `profiles/replay_tum_desk2.yaml`, `video/replay_tum_desk2_127f_10fps.mp4`;
+      `results/phone_benchmark/{baseline,final}_metrics.json`, `per_frame.csv`,
+      `per_object.csv`, `per_trial.csv` (UNVERIFIED), `environment.json`,
+      `pixel_error_stats.json`, 5 plots, `replay/{pipeline_summary.json,per_frame.csv,per_object.csv}`.
+- [x] Production uncertainty formula: `sqrt((relative_sigma*z)^2 + validation_rmse^2)`
+      (мөн sampling standard error) — TUM replay дээр production ±1σ/±2σ
+      coverage 78.8%/94.1% (nominal 68.3%/95.4%).
+- [ ] **Бодит iPhone USB/Wi-Fi холболт.** Утсыг Trust хийж
+      `scripts/iphone_usb.sh 4747 4747` эсвэл DroidCam LAN stream
+      `http://<phone-ip>:4747/video` холбож, `scripts/phone_rgb_pipeline.py`
+      ажиллуулна. Frame rate, drop, frame age, reconnect, 10 минут тогтвортой
+      байдлыг бодит төхөөрөмж дээр бүртгэнэ.
+- [ ] **Camera profile (physical phone).** Нэг линз/zoom/resolution/orientation
+      тогтоож, intrinsics-ийг утасны metadata эсвэл calibration wizard-аар
+      (15–25 checkerboard frame, blur/clip/duplicate татгалзал, fit+holdout
+      RMS, square_mm) авч `PhoneCameraProfile` YAML үүсгэнэ. Schema:
+      `data/phone_benchmark/profile_schema.json`; template:
+      `config/phone_profile.template.yaml`. Утсаны profile одоогоор байхгүй.
+- [ ] **Physical reference trials.** `scripts/phone_reference_capture.py`-аар
+      0.3, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0 м (боломжтой бол 5 м хүртэл)
+      зай бүрд 30–100 fresh frame авч, calibration/validation/holdout-ыг
+      тусдаа session болгон хуваана. Туузаар хэмжсэн axial Z, reference
+      instrument/resolution/uncertainty-г `trials.json`/CSV-д бичнэ;
+      `scale_observations.csv`-оос `scripts/calibrate_scale.py`-аар профайл
+      фит хийнэ. Holdout-ыг fit/parameter сонголтод хэзээ ч ашиглахгүй.
+- [ ] **Physical phone accuracy.** Дээрх бодит туршилтгүйгээр phone
+      physical accuracy = **UNVERIFIED**; ямар ч тоо нь TUM replay fixture-ийн
+      offline үр дүн бөгөөд зөвхөн pipeline/profile/export-ийг батална.
+- [ ] **Physical phone holdout update.** Бодит утасны бичлэгээр
+      `results/phone_benchmark/` болон `results/demo/phone_rgb_only_*`-г
+      дахин үүсгэж, `per_trial.csv` дахь UNVERIFIED мөрийг бодит trial-аар
+      солино; `phone_recorded: true` болсны дараа л phone accuracy зарлана.
+- [ ] **iOS native build/device test.** Mac дээр `xcodegen generate` +
+      `xcodebuild` (simulator/device) хийж, `RGBIntrinsicDelivery` helper,
+      monocular CoreML path, calibration/UI-г физик төхөөрөмж дээр шалгана.
+      Linux дээр Swift `OVM3DCore` 94 тест pass; iOS app compile **UNVERIFIED**.
+
+### Phone benchmark шалгах командууд
+
+```bash
+# Unit/static/artifact тестүүд
+QT_QPA_PLATFORM=offscreen .venv-desktop/bin/python -m pytest -q \
+  tests/test_phone_rgb_only.py tests/test_phone_benchmark_artifacts.py
+
+# Replay pipeline (TUM RGB fixture; phone биш)
+.venv-desktop/bin/python scripts/phone_rgb_pipeline.py \
+  --source data/phone_benchmark/video/replay_tum_desk2_127f_10fps.mp4 \
+  --profile data/phone_benchmark/profiles/replay_tum_desk2.yaml \
+  --scale-profile results/benchmark/final_profile.yaml \
+  --device GPU --detector-device GPU --transport replay \
+  --device-id replay-fixture --lens tum-freiburg1-640x480 --max-frames 127 \
+  --out-dir results/phone_benchmark/replay \
+  --demo-dir results/demo --demo-fps 10 --no-smoothing
+
+# Benchmark metrics/plots (TUM holdout replay + honest UNVERIFIED trial row)
+.venv-desktop/bin/python scripts/phone_benchmark.py
+
+# Бодит утас холбогдсоны дараа (одоогоор UNVERIFIED)
+.venv-desktop/bin/python scripts/phone_rgb_pipeline.py \
+  --source http://<phone-ip>:4747/video \
+  --profile data/phone_benchmark/profiles/<iphone_profile>.yaml \
+  --transport wifi_mjpeg --device-id iphone15pro-user --lens <lens> \
+  --out-dir results/phone_benchmark/live_wifi
+```

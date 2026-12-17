@@ -1,0 +1,140 @@
+{
+  "created_at_utc": "2026-12-17T12:34:25.817378+00:00",
+  "pipeline": "phone_rgb_only",
+  "source": "data/phone_benchmark/video/replay_tum_desk2_127f_10fps.mp4",
+  "source_kind": "video",
+  "source_metadata": {
+    "device_id": "replay-fixture",
+    "lens": "tum-freiburg1-640x480",
+    "zoom": 1.0,
+    "resolution": [
+      640,
+      480
+    ],
+    "orientation": "landscape_right",
+    "mirror": false,
+    "transport": "replay",
+    "replay": true
+  },
+  "replay_fixture": true,
+  "phone_recorded": false,
+  "live_phone_verified": false,
+  "reference_depth_used_in_runtime": false,
+  "external_depth_sensor_used": false,
+  "profile": {
+    "profile_id": "77a491ec6bcae0e1",
+    "device_id": "replay-fixture",
+    "lens": "tum-freiburg1-640x480",
+    "zoom": 1.0,
+    "resolution": [
+      640,
+      480
+    ],
+    "orientation": "landscape_right",
+    "mirror": false,
+    "transport": "replay",
+    "validated": false,
+    "calibration_id": "tum-freiburg1-pinhole-replay-fixture",
+    "provenance": {
+      "source": "TUM RGB-D freiburg1_desk2 RGB replay",
+      "phone_recorded": false,
+      "physical_phone_holdout": "UNVERIFIED",
+      "reference_uncertainty_m": 0.0
+    }
+  },
+  "profile_compatible": true,
+  "profile_reason": "profile тохирно",
+  "intrinsics": {
+    "fx": 517.3,
+    "fy": 516.5,
+    "cx": 318.6,
+    "cy": 255.3,
+    "width": 640,
+    "height": 480,
+    "calibrated": false,
+    "origin": "calibration"
+  },
+  "scale_profile": {
+    "calibration_id": "1bb6be846a87e2d9",
+    "model": "affine",
+    "scale": 0.7875138485849272,
+    "shift_m": -0.23520174844418398,
+    "validated": true,
+    "usable_range_m": [
+      0.49140000343322754,
+      3.884399890899658
+    ],
+    "reason": "scale profile тохирно"
+  },
+  "model": {
+    "id": "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf",
+    "hash": "876febbac26e5649bc042f013224a6b2982162716bb74dbc87bc61b41986c042",
+    "units": "m",
+    "output_convention": "axial_depth_estimated",
+    "input_size": [
+      518,
+      392
+    ],
+    "preprocessing_id": "letterbox_center_resize_cubic_replicate_rgb_imagenet",
+    "depth_device": "GPU",
+    "detector_device": "GPU (OpenVINO)"
+  },
+  "frames": {
+    "processed": 127,
+    "errors": 0,
+    "duration_s": 31.669914065998455,
+    "processed_fps": 4.010115080683156,
+    "first_result_s": 0.21917325200047344
+  },
+  "latency_ms": {
+    "detector": {
+      "mean": 78.15345276350395,
+      "p50": 77.75643099739682,
+      "p95": 94.56959619710686
+    },
+    "depth": {
+      "mean": 145.3641954726699,
+      "p50": 142.04911299748346,
+      "p95": 179.8570124017715
+    },
+    "measure": {
+      "mean": 0.5885849767098731,
+      "p50": 0.08926699956646189,
+      "p95": 2.6090219005709514
+    },
+    "receive": {
+      "mean": 0.917972235891814,
+      "p50": 0.8710549955139868,
+      "p95": 1.3232595010777
+    },
+    "e2e": {
+      "mean": 229.01227548807827,
+      "p50": 228.99451800185489,
+      "p95": 281.171693597571
+    }
+  },
+  "status_counts": {
+    "ESTIMATED": 35
+  },
+  "label_counts": {
+    "laptop": 34,
+    "cup": 1
+  },
+  "outputs": {
+    "demo_video": "results/demo/phone_rgb_only_demo.mp4",
+    "screenshot": "results/demo/phone_rgb_only_screenshot.png",
+    "preview_gif": "results/demo/phone_rgb_only_preview.gif",
+    "screenshot_frame": 0,
+    "per_frame": "results/phone_benchmark/replay/per_frame.csv",
+    "per_object": "results/phone_benchmark/replay/per_object.csv"
+  },
+  "environment": {
+    "python": "3.12.16",
+    "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.43",
+    "load_average": [
+      7.755859375,
+      7.79443359375,
+      7.142578125
+    ]
+  }
+}
